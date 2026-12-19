@@ -1,3 +1,4 @@
+import { rule } from '../src/backend.ts';
 import { isLocalCase } from './local-cases.ts';
 // One case's whole history for the console: every run, archived ones included, with its notes, and the corrections
 // people write against an exact YAML revision. Reads the tables openStore creates, so open the store on the file first.
@@ -43,9 +44,7 @@ const SHA256 = /^[0-9a-f]{64}$/;
 // cases/<dirs>/<name>.yaml, without empty, '.' or '..' segments.
 const isCasePath = (path: unknown): path is string => typeof path === 'string' && (isLocalCase(path) || /^cases\/[\w./-]+\.yaml$/.test(path))
   && path.split('/').every(part => part && part !== '.' && part !== '..');
-const checkText = (field: string, value: unknown, max: number) => {
-  if (typeof value !== 'string' || !value.trim() || value.length > max) throw new Error(`correction: ${field} must be 1-${max} characters`);
-};
+const validText = (value: unknown, max: number) => typeof value === 'string' && !!value.trim() && value.length <= max;
 
 const toCorrection = (row: Record<string, unknown>): Correction =>
   ({ hash: String(row.hash), author: String(row.author), body: String(row.body), createdAt: String(row.created_at) });
@@ -70,10 +69,12 @@ export function openScenarios(db: DatabaseSync) {
   return {
     /** Appends a correction with the server's time; throws and writes nothing when a field is invalid. */
     addCorrection(casePath: string, hash: string, author: string, body: string): void {
-      if (!isCasePath(casePath)) throw new Error('correction: casePath must be a cases/<name>.yaml path');
-      if (typeof hash !== 'string' || !SHA256.test(hash)) throw new Error('correction: hash must be a lowercase sha256 hex digest');
-      checkText('author', author, 100);
-      checkText('body', body, 1200);
+      const issue = rule('correction', { path: isCasePath(casePath), hash: typeof hash === 'string' && SHA256.test(hash),
+        author: validText(author, 100), body: validText(body, 1200) });
+      if (issue === 'path') throw new Error('correction: casePath must be a cases/<name>.yaml path');
+      if (issue === 'hash') throw new Error('correction: hash must be a lowercase sha256 hex digest');
+      if (issue === 'author') throw new Error('correction: author must be 1-100 characters');
+      if (issue === 'body') throw new Error('correction: body must be 1-1200 characters');
       insert.run(casePath, hash, author, body, new Date().toISOString());
     },
     /** Newest first: runs, each run's analyses and the corrections. Reviews come from store.reviews(). */

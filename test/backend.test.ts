@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { portable } from '../src/portable.ts';
 import { selectBackend } from '../src/backend.ts';
 import { combinations } from '../src/cases.ts';
 import { nextStage, type Facts } from '../src/stage.ts';
@@ -16,16 +15,27 @@ for (const [platform, arch] of [['darwin', 'arm64'], ['darwin', 'x64'], ['win32'
 }
 
 test('Linux x64 probes all inputs before selecting Rattle, then uses it for real decisions', () => {
+  const frames: string[] = [];
   const calls: number[] = [];
   const engine = selectBackend('auto', 'linux', 'x64', (batch: Facts[]) => {
     calls.push(batch.length);
     return { expected: batch.map(nextStage), observed: batch.map(nextStage) };
-  }, () => portable);
+  }, () => frame => {
+    frames.push(frame);
+    if (frame.startsWith('[')) return '2';
+    if (frame.startsWith('{')) return '2,1';
+    if (frame.startsWith('#')) return '0,0,0,0';
+    if (frame === 'A111111\n') return '3';
+    if (frame === 'R111000\n') return '0';
+    throw Error('worker stopped');
+  });
   assert.equal(engine.name, 'Rattle');
   assert.equal(engine.decide(combinations[63]), 'complete');
   assert.deepEqual(calls, [64]);
   assert.equal(engine.rule('claim', { queued: true, auto: true, local: true, matches: false,
     running: false, blocked: false }), 'no');
+  assert.deepEqual(frames.slice(3), ['A111111\n', 'R111000\n']);
+  assert.throws(() => engine.decide(combinations[0]), /worker stopped/);
   assert.equal(selectBackend('typescript', 'linux', 'x64', never).name, 'TypeScript');
   assert.throws(() => selectBackend('typo', 'linux', 'x64', never), /TESTPIGEON_ENGINE/);
 });
@@ -46,7 +56,5 @@ test('missing sandbox only permits fallback at startup in auto mode', () => {
   assert.throws(() => selectBackend('auto', 'linux', 'x64', good, () => {
     throw Error('worker stopped');
   }), /worker stopped/);
-  assert.throws(() => selectBackend('auto', 'linux', 'x64', good, () => ({
-    ...portable, claim: '1',
-  })), /mismatch for claim/);
+  assert.throws(() => selectBackend('auto', 'linux', 'x64', good, () => () => 'invalid'), /coordinator failed/);
 });

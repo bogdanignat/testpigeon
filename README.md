@@ -28,16 +28,20 @@ the port with `MSQA_PORT`. Never share a state directory between coordinators.
 
 ## Decision engine
 
-The footer shows **Motor Rattle** or **Motor TypeScript**. The rule source is
-[`rattle/rules.rt`](rattle/rules.rt). It defines which attempts count, how to
-validate model evidence, when to run each stage, which jobs can claim a target,
-how to handle cancellation and what to do after a failure or a successful run.
-The same rules drive the archive and review filters in SQLite.
+The footer shows **Motor Rattle** or **Motor TypeScript**. On Linux x86-64
+the console sends live decisions to one sandboxed Rattle process. The worker
+selects a job from an unordered queue, scans the history of the current
+scenario version and determines which stage can run. It directs each run
+and review, including recovery if a save fails. It also checks model choices,
+evidence, cancellations, review results and archive eligibility.
 
-TypeScript still handles HTTP, input parsing, model and target configuration,
-browser and model calls, filesystem checks, scheduling loops and SQL transactions.
-SQLite orders the queue and enforces exclusive target ownership. A pack provides
-its own tests and environment-specific restrictions.
+The [rules](rattle/rules.rt) define actions and verdicts. The
+[worker](rattle/worker.rt) processes queue, history and review requests
+with [stream helpers](rattle/streams.rt). TypeScript handles the UI, HTTP,
+MCP, input parsing, browser and model calls, filesystem access, timers and
+SQL. It supplies facts and performs the actions the worker requests. SQLite
+holds the transaction lock across selection and the guarded update. Each
+pack supplies its tests and environment-specific restrictions.
 
 - `TESTPIGEON_ENGINE=auto` is the default. Linux x86-64 tries the bundled
   Rattle executable. It needs Bubblewrap (`bwrap`) and permission to create
@@ -49,15 +53,17 @@ its own tests and environment-specific restrictions.
   An unavailable worker stops startup.
 
 At startup the console verifies the executable's SHA-256 digest and checks
-the 64 stage combinations against a separate TypeScript reference. Rattle
-then evaluates all 13,082 combinations of the 52 rules in one batch.
-The console keeps those answers in memory. Each job supplies the facts for
-a lookup, so a SQLite write transaction never waits for a new worker process.
-The worker receives only bits and rule identifiers.
+64 stage combinations against an independent TypeScript reference. It then
+opens the persistent worker and tests all three scans. A Node worker thread
+handles the pipes so synchronous SQLite callbacks can consult Rattle. Each
+request has a five-second timeout. The host caches repeated pure predicates.
+It sends queue scans and state transitions to Rattle each time.
 
-The portable engine reads the same tables exported from a Rattle build.
-A malformed response or a difference between the native and exported tables
-stops startup. The engine stays fixed until restart.
+The portable engine implements the scans in TypeScript and uses exported
+Rattle answers for individual rules. `make compare` checks all 14,460 input
+combinations across 80 rules and compares the scans. An invalid reply or a
+stopped worker fails the operation. The console never switches engines
+during a run.
 
 Rattle is an experimental research preview, compiled without formal
 proofs. See [Anthropic's security notes](https://github.com/anthropics/rattle#security-considerations).
@@ -84,7 +90,7 @@ opens only loopback pages. `pnpm mcp` runs the stdio adapter.
 ## Building the worker from source
 
 The bundled `native/linux-x64/core` is ready to run. The commands below are
-for developers rebuilding it. After editing `rattle/rules.rt` or `rattle/worker.rt`, run
+for developers rebuilding it. After editing the rules, streams or worker under `rattle/`, run
 `make export` to generate the dispatcher, bindings and portable answers.
 Review the changes, install `build/core` as `native/linux-x64/core` and update
 the SHA-256 digest in `src/rattle.ts`. Run `make compare` and `pnpm check`. The upstream license and notices are under
@@ -118,11 +124,25 @@ It never reads a real run history.
 
 ## Decision and wire format
 
-Each request contains a letter identifying the rule, one ASCII bit per
+A single decision uses a one-byte rule tag, one ASCII bit per
 argument in declaration order and LF. The response is a zero-based digit
 selecting the result label above the function, followed by LF.
 For example, `A111001` returns `2`, the Playwright stage.
-`src/spec.ts` lists the generated rule names, letters, bits and result labels.
+`src/spec.ts` lists the generated rule names, tags, bits and result labels.
+
+For a scan, each delimiter and each row occupies one line. The host sends
+facts, timestamps and order keys. Run IDs, evidence, prompts and credentials
+stay outside the worker.
+
+- `[` and `]` enclose queue candidates. The worker returns the one-based
+  position of the earliest eligible row, or zero for an empty selection.
+- `#` starts a newest-first history. `%0` or `%1` ends it and specifies
+  whether replay is required. The reply contains three positions and the
+  next stage.
+- `{` and `}` enclose the latest review per model and any missing required
+  reviewers. The reply contains the review state and required answer count.
+
+See [the wire adapter](src/streams.ts) for field order.
 
 The original stage protocol also accepts six bits without a letter.
 
@@ -141,7 +161,8 @@ Discard all replies from a failed batch.
 
 ## Compiler setup
 
-The build uses Anthropic's [stage 0 reference compiler](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/reference/stage0).
+TestPigeon builds from the [Rattle fork](https://github.com/theZenNana/rattle)
+in a dedicated cache. It pins Anthropic's [stage 0 reference compiler](https://github.com/theZenNana/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/reference/stage0).
 It produces an x86-64 Linux executable with AnTT. The build uses `--unproved`.
 **No application safety or correctness proof has been checked.** This is an
 experimental integration. The compiler runs offline in Bubblewrap. The resulting executable
@@ -154,8 +175,8 @@ Do not share the upstream build directory with other builds. Fetching the
 sources, Rust toolchain and Cargo dependencies requires network access.
 
 ```sh
-export RATTLE="$HOME/.cache/testpigeon/rattle"
-git clone --depth=1 --revision=3237c1496bb7566637d2bacf51c67d8c984d4e56 https://github.com/anthropics/rattle.git "$RATTLE"
+export RATTLE="$HOME/.cache/testpigeon/rattle-fork"
+git clone --depth=1 --revision=3237c1496bb7566637d2bacf51c67d8c984d4e56 https://github.com/theZenNana/rattle.git "$RATTLE"
 (cd "$RATTLE/antt" && rustup target add x86_64-unknown-linux-musl)
 (
   set -euo pipefail

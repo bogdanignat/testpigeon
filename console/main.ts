@@ -22,7 +22,7 @@ import { targets } from './runner.ts';
 import { reviewNext } from './reviews.ts';
 import { startScheduler } from './scheduler.ts';
 import type { Store } from './store.ts';
-import { backend } from '../src/backend.ts';
+import { backend, rule } from '../src/backend.ts';
 import { reportEndpoint } from './site.ts';
 
 const engine = backend();
@@ -43,7 +43,7 @@ const reviewWorker = (store: Store, roots: string[]) =>
         controller.abort();
         return pending.then(() => undefined, () => undefined);
       });
-    }).pipe(Effect.flatMap((worked) => (worked ? Effect.void : Effect.sleep('1 second')))),
+    }).pipe(Effect.flatMap((worked) => (rule('again', { worked, full_batch: false }) === 'yes' ? Effect.void : Effect.sleep('1 second')))),
   );
 
 const layerState = Layer.effect(

@@ -74,7 +74,7 @@ for (const mode of ['auto', 'typescript']) {
         assert.equal(run?.status, 'passed', run?.error ?? logs);
         assert.equal(run.steps.length, 3);
         assert.ok(run.steps.every((s: { status: string }) => s.status === 'passed'));
-        assert.equal(logs.includes('Rattle loaded 52 rules, 13082 decisions'), engine.name === 'Rattle');
+        assert.equal(logs.includes('Rattle coordinator ready, 80 rules'), engine.name === 'Rattle');
         t.diagnostic('Demo passed: 3/3 browser checks');
         if (mode === 'auto') {
           execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', `

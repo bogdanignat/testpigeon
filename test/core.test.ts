@@ -99,3 +99,17 @@ test('mandatory review retries only once, preserving the original error', t => {
   assert.equal(store.reviews(['review']).get('review')!.length, 2);
   assert.equal(state(), 'attention');
 });
+
+test('a later insert with an earlier timestamp wins, ties use insertion order', t => {
+  const store = openStore(':memory:');
+  t.after(() => store.close());
+  store.enqueue(['later', 'first', 'second'].map(id => ({
+    ...run(id), queuedAt: id === 'later' ? '2026-01-02T00:00:00Z' : '2026-01-01T00:00:00Z',
+  })));
+  for (const id of ['first', 'second', 'later']) {
+    const claimed = store.claim('target')!;
+    assert.equal(claimed.id, id);
+    store.finish(pass(claimed));
+  }
+  assert.equal(store.claim('target'), undefined);
+});

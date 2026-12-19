@@ -35,13 +35,15 @@ function catalog(state: State, includeArchive: boolean) {
   const autoReviewModels = store.autoReviewModels();
   let history: Run[] | undefined; // read once, and only when a staged case needs it
   const cases = state.cases()
-    .filter(c => c.error === undefined && !isEval(c.path) && !hidden.has(c.path))
     .map(c => {
       const base = { path: c.path, title: c.title, hash: c.hash, ...placement({ ...c, placement: groups.get(c.path) ?? c.placement }) };
-      if (isLocalCase(c.path)) return { ...base, requiredModel: '', requiredReviewModels: [], playwright: true, next: 'playwright' };
+      const kind = rule('catalog_case', { valid: c.error === undefined, eval: isEval(c.path), hidden: hidden.has(c.path),
+        archived: base.zone === ARCHIVE, include_archive: includeArchive, local: isLocalCase(c.path), staged: c.playwright !== undefined });
+      if (kind === 'hide') return undefined;
+      if (kind === 'local') return { ...base, requiredModel: '', requiredReviewModels: [], playwright: true, next: 'playwright' };
       const requiredReviewModels = reviews.get(c.path) ?? autoReviewModels;
       // playwright absent: an older fixture, e2e or eval case keeps its single model and its old reply.
-      if (c.playwright === undefined) {
+      if (kind === 'plain') {
         return { ...base, requiredModel: executionModel(c.path, state.models, defaultModel, caseModels.get(c.path)), requiredReviewModels };
       }
       const scenario = scenarioState(c, history ??= store.list());
@@ -55,12 +57,13 @@ function catalog(state: State, includeArchive: boolean) {
         ...(scenario.playwright && { playwrightStatus: scenario.playwright.status }),
       };
     })
-    .filter(c => includeArchive || c.zone !== ARCHIVE);
+    .filter(c => c !== undefined);
+  const target = rule('automation_target', { test: state.targets.includes(TEST_URL), local: state.targets.includes(LOCAL) });
   return {
     csrf: automationToken(state), correctionCsrf: correctionToken(state), models: state.models, autoReviewModels,
     // Compatibility: stdio clients from v0.3.0 reject a catalog without it. Effective model of a native case, '' if unavailable.
     defaultModel: executionModel('cases/browser.yaml', state.models, defaultModel),
-    target: state.targets.includes(TEST_URL) ? TEST_URL : state.targets.includes(LOCAL) ? LOCAL : null, cases,
+    target: { test: TEST_URL, local: LOCAL, none: null }[target], cases,
   };
 }
 
@@ -122,7 +125,8 @@ function status(state: State, batchId: string, offset: number) {
   const done = batch !== 'wait';
   return Response.jsonUnsafe({
     batchId, count: runs.length, counts, reviews, done, stoppedUnverified: batch === 'unverified', unverified, ...saved(runs), ...stages(state, runs),
-    blocked: runs.some(run => run.blocked) || runs.some(run => run.status === 'queued' && state.store.isBlocked(run.target || TEST_URL)),
+    blocked: runs.some(run => rule('batch_blocked', { blocked: !!run.blocked, queued: run.status === 'queued',
+      unavailable: run.status === 'queued' && state.store.isBlocked(run.target || TEST_URL) }) === 'yes'),
     pollAfterSeconds: done ? null : 30, failures,
     nextOffset: offset + 20 < failureCount ? offset + 20 : null,
     url: runsUrl + '?q=' + batchId, firstRun: runsUrl + '/' + encodeURIComponent(runs[0].id),

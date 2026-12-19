@@ -330,10 +330,13 @@ export async function execute(run: Run, dir: string, signal: AbortSignal): Promi
   // Never let the LiteLLM key reach a stored message, even through the child's stderr.
   const scrub = (text: string) => redact(key ? text.replaceAll(key, '[redacted]') : text);
   try {
-    if (isLocalCase(run.casePath) || run.target === LOCAL) {
+    const driver = rule('driver', { local_case: isLocalCase(run.casePath), local_target: run.target === LOCAL,
+      replay: run.engine === 'playwright' });
+    if (driver === 'local') {
       return await executeLocalCase({ ...run, startedAt }, signal);
     }
-    const playwright = run.engine === 'playwright';
+    const playwright = driver === 'replay';
+    const check = rule('check_result', { replay: playwright, staged: run.stage !== undefined });
     const model = run.model ?? '';
     // Playwright Test: no model, no LiteLLM key, database checks on, on the configured test target only.
     if (playwright && rule('replay_target', { auto: run.model === undefined, test: run.target === site.testUrl,
@@ -349,7 +352,7 @@ export async function execute(run: Run, dir: string, signal: AbortSignal): Promi
     if (route === 'refuse')
       throw new Error(`model ${model} may not run ${run.casePath}`);
     checkCase(PACK, run.casePath, run.hash);
-    if ((playwright || triage) && !io.playwrightPlan(run.casePath, readFileSync(join(PACK, run.casePath), 'utf8')))
+    if (rule('needs_plan', { replay: playwright, triage }) === 'yes' && !io.playwrightPlan(run.casePath, readFileSync(join(PACK, run.casePath), 'utf8')))
       throw new Error(`${run.casePath} has no playwright plan`);
     // Each pack validates its own target and model restrictions.
     await checkPort(run, PACK, signal);
@@ -369,7 +372,7 @@ export async function execute(run: Run, dir: string, signal: AbortSignal): Promi
         if (spec?.baseUrl === LITELLM) key = readFileSync(LITELLM_KEY_FILE, 'utf8').trim();
         const env = childEnv(playwright ? undefined : model, runDir, tmp, targetEnv, spec?.baseUrl === LITELLM ? key : 'dummy', process.env, run.verifyDb);
         // child.ts writes runDir/stage-proof.json for this stage and case hash.
-        if (!playwright && run.stage !== undefined) {
+        if (check === 'stage' && run.stage !== undefined) {
           if ((run.stage !== 'large' && run.stage !== 'small') || !/^[0-9a-f]{64}$/.test(run.hash ?? ''))
             throw new Error('a staged run needs stage large or small and a sha256 case hash');
           env.MSQA_STAGE = run.stage;
@@ -399,18 +402,21 @@ export async function execute(run: Run, dir: string, signal: AbortSignal): Promi
       warnings.push('processes of this run survived SIGKILL');
     }
 
-    const stopError = outcome.stopped === 'timeout' ? `timed out after ${limitMs / 60_000} min` : 'aborted';
+    const stopped = rule('stopped', { aborted: outcome.stopped === 'aborted', timed_out: outcome.stopped === 'timeout' });
+    const stopError = stopped === 'timeout' ? `timed out after ${limitMs / 60_000} min` : 'aborted';
     const results = join(runDir, 'test-results');
     const [name, ...extra] = existsSync(results) ? readdirSync(results) : [];
     // The catch below marks an aborted run interrupted, anything else error.
     if (name === undefined || extra.length)
-      throw new Error(outcome.stopped ? stopError : `child exited with ${outcome.code} and ${extra.length ? 'several summaries' : 'no summary'}: ${outcome.stderr}`);
+      throw new Error(stopped !== 'keep' ? stopError : `child exited with ${outcome.code} and ${extra.length ? 'several summaries' : 'no summary'}: ${outcome.stderr}`);
     const result = readResult(join(results, name, 'summary.json'), runDir);
-    if (result.casePath !== run.casePath) throw new Error(`summary is for ${result.casePath}`);
-    if (playwright && result.model !== undefined) throw new Error(`playwright summary names model ${result.model}`);
-    const gap = playwright ? playwrightGap(result.status === 'passed', outcome.code, result.steps) : undefined;
-    const staged = !playwright && run.stage !== undefined ? checkStage(run, result, runDir, outcome) : undefined;
-    const action = rule('verdict', { timeout: outcome.stopped === 'timeout', stopped: !!outcome.stopped,
+    const identity = rule('summary_identity', { same: result.casePath === run.casePath, replay: playwright,
+      model: result.model !== undefined });
+    if (identity === 'case') throw new Error(`summary is for ${result.casePath}`);
+    if (identity === 'model') throw new Error(`playwright summary names model ${result.model}`);
+    const gap = check === 'replay' ? playwrightGap(result.status === 'passed', outcome.code, result.steps) : undefined;
+    const staged = check === 'stage' ? checkStage(run, result, runDir, outcome) : undefined;
+    const action = rule('verdict', { timeout: stopped === 'timeout', stopped: stopped !== 'keep',
       proof: !!staged?.gap, replay: !!gap, rejected: staged?.decision?.opusAccepted === false });
     // Playwright writes no HTML report; its absence is no warning there.
     const all = [...(result.warnings ?? []).filter((warning) => !playwright || warning !== 'report missing'), ...warnings.map(scrub)];

@@ -1,4 +1,4 @@
-RATTLE ?= $(HOME)/.cache/testpigeon/rattle
+RATTLE ?= $(HOME)/.cache/testpigeon/rattle-fork
 REV := 3237c1496bb7566637d2bacf51c67d8c984d4e56
 ANTT ?= $(RATTLE)/rattle/build/cargo/release/antt
 JOBS ?= 12
@@ -19,7 +19,7 @@ reference: build/core
 export: build/core
 	node rattle/export.mjs
 
-rattle/src/main.rt src/spec.ts &: rattle/generate.mjs rattle/rules.rt rattle/worker.rt
+rattle/src/main.rt src/spec.ts &: rattle/generate.mjs rattle/rules.rt rattle/streams.rt rattle/worker.rt
 	node rattle/generate.mjs
 
 # Stage 0 resumes partially built crates. Never reuse its work directory after a source edit.

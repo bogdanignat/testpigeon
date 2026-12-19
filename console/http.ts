@@ -379,7 +379,8 @@ const playwrightRefusal = (entry: Case, history: readonly Run[], useless: Set<st
 
 // An explicit mode runs only an active root case the catalog stages (playwright true or false).
 const modeRefusal = (entry: Case, useless: Set<string>, groups: Map<string, Placement>) =>
-  entry.playwright === undefined || !CASE_PATH.test(entry.path) ? `${entry.path} nu e un scenariu de calificare din rădăcina cases/.`
+  rule('explicit_case', { staged: entry.playwright !== undefined, root: CASE_PATH.test(entry.path),
+    small: false, needs_large: false }) === 'root' ? `${entry.path} nu e un scenariu de calificare din rădăcina cases/.`
   : inactive(entry, useless, groups);
 
 // POST /runs and POST /runs/:id/rerun: csrf, requestId, casePath (repeated), model, target ('' = Auto), parentId,
@@ -445,7 +446,8 @@ const submit = Effect.gen(function* () {
   const pending = (entry: Case) => history.some((run) => run.engine === 'playwright' && run.casePath === entry.path &&
     run.hash === entry.hash && rule('busy', { queued: run.status === 'queued', running: run.status === 'running' }) === 'yes');
   const cases = everyPlaywright
-    ? state.cases().filter((entry) => !isLocalCase(entry.path) && entry.error === undefined && !playwrightRefusal(entry, history, useless, groups) && !pending(entry))
+    ? state.cases().filter((entry) => rule('bulk_replay', { local: isLocalCase(entry.path), valid: entry.error === undefined,
+      ready: !playwrightRefusal(entry, history, useless, groups), pending: pending(entry) }) === 'yes')
     : [...new Set(all('casePath'))].map((path) => catalog.get(path));
   if (everyPlaywright && cases.length === 0) return yield* list(request, 'Niciun test Playwright nu e gata pe versiunea curentă a cazului.', 409);
   if (cases.length === 0 || !cases.every((entry): entry is Case => entry !== undefined && entry.error === undefined)) return yield* list(request, 'Caz necunoscut sau invalid', 400);
@@ -454,7 +456,10 @@ const submit = Effect.gen(function* () {
     explicit: !!runMode, inactive: local.some(entry => inactive(entry, useless, groups)) }) === 'no') {
     return yield* list(request, 'Scenariile locale active rulează cu Playwright, fără model, cu baza izolată.', 409);
   }
-  const early = mode === 'small' ? cases.find((entry) => scenarioState(entry, history).next === 'large') : undefined;
+  const early = mode === 'small' ? cases.find(entry => rule('explicit_case', {
+    staged: entry.playwright !== undefined, root: CASE_PATH.test(entry.path), small: true,
+    needs_large: scenarioState(entry, history).next === 'large',
+  }) === 'early') : undefined;
   const refusal = (mode ? cases.filter(entry => !isLocalCase(entry.path)).map((entry) => modeRefusal(entry, useless, groups)).find(Boolean) : undefined)
     ?? (playwright ? cases.filter(entry => !isLocalCase(entry.path)).map((entry) => playwrightRefusal(entry, history, useless, groups)).find(Boolean) : undefined)
     ?? (early && `${early.path} trece întâi etapa mare pe versiunea curentă.`);
@@ -476,17 +481,18 @@ const submit = Effect.gen(function* () {
   const chains = runMode === 'full'
     ? cases.map((entry) => ({ smallModel: stageModel('small', state.models, preferred(entry)), playwright: entry.playwright === true }))
     : undefined;
-  if (!playwright) {
-    if (model !== 'auto' && models.some((resolved) => resolved !== model)) return yield* list(request, 'Modelul ales nu e modelul din setările cazurilor. Reîncarcă pagina.', 400);
-    // '' or an id the console no longer offers (cases/eval/ always names Haiku); full also needs its small model now.
-    const unavailable = cases.find((entry, index) => !isLocalCase(entry.path) && (!state.models.includes(models[index]) || (chains && !state.models.includes(chains[index].smallModel))));
-    if (unavailable) return yield* list(request, `Modelul pentru ${unavailable.path} nu este disponibil. Modifică setările cazului.`, 409);
-  }
+  const availability = cases.map((entry, i) => rule('launch_model', {
+    replay: playwright, auto: model === 'auto', matches: models[i] === model, local: isLocalCase(entry.path),
+    offered: state.models.includes(models[i]), full: !!chains, small: !!chains && state.models.includes(chains[i].smallModel),
+  }));
+  if (availability.includes('mismatch')) return yield* list(request, 'Modelul ales nu e modelul din setările cazurilor. Reîncarcă pagina.', 400);
+  const unavailable = cases[availability.indexOf('missing')];
+  if (unavailable) return yield* list(request, `Modelul pentru ${unavailable.path} nu este disponibil. Modifică setările cazului.`, 409);
 
   const parentIds = all('parentId');
   if (parentIds.length > 1 || (rerunOf !== undefined && parentIds.length === 1 && parentIds[0] !== rerunOf)) return yield* list(request, 'Rularea de reluat e ambiguă', 400);
   const parentId = rerunOf ?? parentIds[0];
-  let checkDb = verifyDb === undefined ? true : verifyDb === 'true';
+  let inheritedOff = false;
   if (parentId !== undefined) {
     const parent = state.store.get(parentId);
     if (!parent) return yield* list(request, 'Rularea de reluat nu există', 404);
@@ -494,9 +500,12 @@ const submit = Effect.gen(function* () {
       previous_replay: parent.engine === 'playwright', replay: playwright, local: isLocalCase(parent.casePath) });
     if (check === 'case') return yield* list(request, 'O reluare rulează doar cazul rulării ei', 400);
     if (check === 'replay') return yield* list(request, 'O rulare Playwright se reia tot cu Playwright.', 400);
-    if (verifyDb === undefined) checkDb = parent.verifyDb !== false;
+    inheritedOff = parent.verifyDb === false;
   }
-  if (playwright && !checkDb) return yield* list(request, 'Playwright verifică mereu baza de date: verifyDb=true.', 400);
+  const verification = rule('verify', { explicit: verifyDb !== undefined, checked: verifyDb === 'true',
+    inherited_off: inheritedOff, replay: playwright });
+  const checkDb = verification === 'enabled';
+  if (verification === 'refuse') return yield* list(request, 'Playwright verifică mereu baza de date: verifyDb=true.', 400);
 
   const queuedAt = new Date().toISOString();
   const runs = cases.map(
@@ -506,7 +515,7 @@ const submit = Effect.gen(function* () {
       title: entry.title,
       status: 'queued',
       queuedAt,
-      ...(playwright || isLocalCase(entry.path) ? { engine: 'playwright' as const } : { model: models[index] }),
+      ...(rule('driver', { local_case: isLocalCase(entry.path), local_target: false, replay: playwright }) !== 'model' ? { engine: 'playwright' as const } : { model: models[index] }),
       ...(stages[index] ? { stage: stages[index] } : {}),
       // The case as it is now, not as it was when the parent ran.
       hash: entry.hash,

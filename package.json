@@ -3,7 +3,7 @@
   "description": "Local browser test console with Playwright, SQLite and automatic Rattle or TypeScript decision engine.",
   "license": "MIT",
   "repository": "github:theZenNana/testpigeon",
-  "version": "0.6.0-rc.2",
+  "version": "0.6.0-rc.3",
   "private": true,
   "type": "module",
   "engines": {

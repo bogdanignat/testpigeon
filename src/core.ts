@@ -7,8 +7,7 @@ type Output<K extends Rule> = (typeof spec)[K]['labels'][number];
 export type Tables = Record<Rule, string>;
 export const rules = Object.keys(spec) as Rule[];
 
-// Each rule has a small finite domain. Ask the worker for every answer once,
-// outside SQLite locks. No SQL, case names or credentials cross this boundary.
+// Offline export and exhaustive parity tests only.
 export function evaluate(binary?: string): Tables {
   const batch = rules.map(key => {
     const { names, tag } = spec[key];
@@ -41,7 +40,14 @@ export function decode(stdout: string): Tables {
   return tables;
 }
 
-export function bind(tables: Tables) {
+export type Request = (frame: string) => string;
+
+export function bind(source: Tables | Request) {
+  // Pure classification and SQLite predicates repeat across many rows in one view.
+  // Never memoize coordination events, queue scans or state changes.
+  const hot = new Set<Rule>(['classify', 'model_class', 'eligible', 'stage_model', 'default_model', 'execution',
+    'terminal', 'review', 'reviewable', 'archive', 'activity', 'launch', 'answer', 'busy', 'settle', 'unblock', 'cancel', 'catalog_case', 'explicit_case', 'batch_blocked', 'bulk_replay', 'launch_model']);
+  const cache = new Map<string, number>();
   return function decide<K extends Rule>(key: K, input: Inputs<K>): Output<K> {
     const { names, labels } = spec[key];
     let index = 0;
@@ -50,7 +56,18 @@ export function bind(tables: Tables) {
       if (typeof bit !== 'boolean') throw TypeError('Expected boolean for ' + key + '.' + name);
       index = index * 2 + Number(bit);
     }
-    const result = labels[Number(tables[key][index])];
+    let value: number;
+    if (typeof source === 'function') {
+      const frame = spec[key].tag + index.toString(2).padStart(names.length, '0') + '\n';
+      const cached = cache.get(frame);
+      if (cached === undefined) {
+        const reply = source(frame);
+        if (!/^[0-9]$/.test(reply) || +reply >= labels.length) throw Error('Invalid Rattle response for ' + key);
+        value = +reply;
+        if (hot.has(key)) cache.set(frame, value);
+      } else value = cached;
+    } else value = Number(source[key][index]);
+    const result = labels[value];
     if (result === undefined) throw Error('Missing core answer for ' + key);
     return result;
   };

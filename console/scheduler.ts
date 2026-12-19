@@ -32,7 +32,9 @@ function failed(run: Run, error: unknown): Run {
 const attempt = (store: Store, run: Run, dir: string, runner: Runner) =>
   Effect.callback<Run>((resume) => {
     const controller = new AbortController();
-    const watch = setInterval(() => { if (store.get(run.id)?.cancelled) controller.abort(); }, 500);
+    const watch = setInterval(() => { if (rule('abort_run', {
+      requested: !!store.get(run.id)?.cancelled, already_stopped: controller.signal.aborted,
+    }) === 'yes') controller.abort(); }, 500);
     const pending = Promise.resolve().then(() => runner.execute(run, dir, controller.signal)).finally(() => clearInterval(watch));
     pending.then((done) => resume(Effect.succeed(done)), (error) => resume(Effect.succeed(failed(run, error))));
     return Effect.promise(() => {
@@ -52,21 +54,50 @@ const backfill = (store: Store, roots: string[], every: Duration.Input) =>
     const batch = store.unindexedTerminalRuns(20);
     // Do filesystem work before acquiring the SQLite write lock, then commit the whole batch once.
     store.setMediaBatch(batch.map(run => [run.id, runMedia(roots, run)]));
-    yield* Effect.sleep(batch.length === 20 ? 0 : every);
+    yield* Effect.sleep(rule('again', { full_batch: batch.length === 20, worked: false }) === 'yes' ? 0 : every);
   });
 
 const nextRun = (store: Store, dir: string, roots: string[], runner: Runner, target: string, every: Duration.Input) =>
   Effect.gen(function* () {
-    const run = store.claim(target);
-    if (!run) return yield* Effect.sleep(every);
-    const done = yield* attempt(store, run, dir, runner);
-    try {
-      store.finish(done);
-    } catch (error) {
-      store.finish(failed(run, error));
+    const events = { polled: false, found: false, executed: false, saved: false,
+      save_error: false, recovered: false, indexed: false };
+    let run: Run | undefined;
+    let done: Run | undefined;
+    let failure: unknown;
+    for (;;) {
+      switch (rule('cycle', events)) {
+        case 'claim':
+          run = store.claim(target);
+          events.polled = true;
+          events.found = !!run;
+          break;
+        case 'wait': return yield* Effect.sleep(every);
+        case 'execute':
+          done = yield* attempt(store, run!, dir, runner);
+          events.executed = true;
+          break;
+        case 'persist':
+          try {
+            store.finish(done!);
+            events.saved = true;
+          } catch (error) {
+            failure = error;
+            events.save_error = true;
+          }
+          break;
+        case 'fail':
+          store.finish(failed(run!, failure));
+          events.recovered = true;
+          break;
+        case 'media': {
+          const saved = store.get(run!.id);
+          if (saved) store.setRunMedia(saved.id, runMedia(roots, saved));
+          events.indexed = true;
+          break;
+        }
+        case 'done': return;
+      }
     }
-    const saved = store.get(run.id);
-    if (saved) store.setRunMedia(saved.id, runMedia(roots, saved));
   });
 
 // Name, mtime and size of every summary.json. Midscene writes it once, last, so the stamp only moves when a run
@@ -87,7 +118,7 @@ function importer(store: Store, root: string) {
   let seen: string | undefined;
   return Effect.sync(() => {
     const now = stamp(root);
-    if (now === seen) return;
+    if (rule('changed_history', { seen: seen !== undefined, same: now === seen }) === 'no') return;
     // shortcut: parses every summary again when one changes, read only the changed dirs if midscene_run grows large.
     for (const run of scanResults(root)) store.importRun(run);
     seen = now;

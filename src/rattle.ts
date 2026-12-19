@@ -1,3 +1,4 @@
+import { Worker } from 'node:worker_threads';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -6,14 +7,44 @@ import { encode, nextStage, type Facts, type Stage } from './stage.ts';
 
 const executable = fileURLToPath(new URL('../build/core', import.meta.url));
 export const bundled = fileURLToPath(new URL('../native/linux-x64/core', import.meta.url));
-const digest = '4b85b59d39a4ed14aaca37a040b0b306cb49441333d59823a24f4b08e26b1e8f';
+const digest = '6904bd930b87b3c691cb2d2494df4dd45bd46daa1537c1a694c24c3129ca470b';
 
 // The stage0 executable needs no shared libraries. Expose only its file and standard streams.
-export function runWorker(input: string, binary = executable) {
-  return spawnSync('bwrap', [
+const sandbox = (binary: string) => [
     '--unshare-all', '--die-with-parent', '--new-session', '--clearenv',
     '--ro-bind', binary, '/stage', '--chdir', '/', '--', '/stage',
-  ], { input, encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024 });
+  ];
+
+export function connect() {
+  const memory = new SharedArrayBuffer(100);
+  const state = new Int32Array(memory, 0, 1);
+  const bytes = Buffer.from(memory, 4);
+  const io = new Worker(new URL('./transport.mjs', import.meta.url), {
+    workerData: { args: sandbox(bundled), memory }, execArgv: [],
+  });
+  io.unref();
+  const failed = () => { Atomics.store(state, 0, -1); Atomics.notify(state, 0); };
+  io.on('error', failed);
+  io.on('exit', failed);
+  return (request: string): string => {
+    if (Atomics.exchange(state, 0, 0) < 0) {
+      failed();
+      throw Error('Rattle worker stopped');
+    }
+    io.postMessage(request);
+    if (Atomics.wait(state, 0, 0, 5000) === 'timed-out') {
+      failed();
+      void io.terminate();
+      throw Error('Rattle worker timed out');
+    }
+    const length = Atomics.load(state, 0);
+    if (length <= 0) throw Error('Rattle worker stopped');
+    return bytes.toString('ascii', 0, length);
+  };
+}
+
+export function runWorker(input: string, binary = executable) {
+  return spawnSync('bwrap', sandbox(binary), { input, encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024 });
 }
 
 export type Comparison =

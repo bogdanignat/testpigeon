@@ -7,7 +7,7 @@ import { ARCHIVE, CHAT, evalPrefix, isEval, placement, type CategoryCase, type P
 import { isReviewModel, REVIEW_MODELS, TRIAGE, type ReviewModel } from './models.ts';
 import { acceptedDecision, type StageProof } from './stage-proof.ts';
 import { openScenarios } from './scenarios.ts';
-import { decideStage, rule } from '../src/backend.ts';
+import { backend, rule } from '../src/backend.ts';
 
 export { isEval, type Placement } from './categories.ts';
 export { isReviewModel, REVIEW_MODELS, type ReviewModel } from './models.ts';
@@ -102,7 +102,8 @@ export type Review = {
 export type ReviewState = 'none' | 'pending' | 'validated' | 'attention';
 /** 0..N distinct available reviewers; [] is off. */
 const isReviewList = (models: unknown): models is ReviewModel[] =>
-  Array.isArray(models) && new Set(models).size === models.length && models.every(isReviewModel);
+  rule('review_list', { array: Array.isArray(models), distinct: Array.isArray(models) && new Set(models).size === models.length,
+    available: Array.isArray(models) && models.every(isReviewModel) }) === 'yes';
 const isRunModel = (model: unknown): model is string => typeof model === 'string' && /^\S+$/.test(model);
 
 export interface RunFilters {
@@ -248,33 +249,21 @@ export function latestReviews(reviews: Review[]) {
 }
 
 export function requiredAnswers(models: readonly string[], reviews: Review[]): number {
-  const latest = latestReviews(reviews);
-  return models.filter(model => {
-    const status = latest.get(model)?.status;
-    return rule('answer', { confirmed: status === 'confirmed', disputed: status === 'disputed', unclear: status === 'unclear' }) === 'yes';
-  }).length;
+  return backend().assess(latestReviews(reviews), models).answers;
 }
 
-/** required: the run's requiredReviewModels when it failed or errored; another model's answer never stands in for one. */
 export function reviewState(reviews: Review[], required: readonly string[] = []): ReviewState {
-  const latest = latestReviews(reviews);
-  const statuses = [...latest.values()].map((review) => review.status);
-  return rule('review', {
-    any: statuses.length > 0, pending: statuses.some(s => s === 'queued' || s === 'running'),
-    confirmed: statuses.every(s => s === 'confirmed'), required: required.length > 0,
-    complete: required.every(model => latest.has(model)),
-  });
+  return backend().assess(latestReviews(reviews), required).state;
 }
 
-// The models of each class. The large ones after Opus 5.5 run only as an explicit preference and keep their history valid.
-const STAGE_MODELS: Record<Stage, readonly string[]> = {
-  large: [TRIAGE, 'claude-opus-5-5', 'sub/gpt-6-astra', 'sub/gpt-6.1-sol', 'sub/gpt-5.6-sol', 'sub/gpt-5.6-terra', 'sub/gpt-5.5'],
-  small: ['sub/gpt-5.6-luna', 'sub/glm-5.3-flash'],
-};
-// Defaults outside the automatic Gemini check of active deterministic cases.
-const STAGE_DEFAULTS: Record<Stage, readonly string[]> = { large: ['claude-opus-5-5'], small: STAGE_MODELS.small };
+// Map provider identifiers to facts. The coordinator decides class and priority.
+const OPUS = 'claude-opus-5-5';
+const LUNA = 'sub/gpt-5.6-luna';
+const GLM = 'sub/glm-5.3-flash';
 export function modelStage(id: string): Stage | undefined {
-  const result = rule('model_class', { large: STAGE_MODELS.large.includes(id), small: STAGE_MODELS.small.includes(id) });
+  const result = rule('classify', { triage: id === TRIAGE, opus: id === OPUS, astra: id === 'sub/gpt-6-astra',
+    sol61: id === 'sub/gpt-6.1-sol', sol56: id === 'sub/gpt-5.6-sol', terra: id === 'sub/gpt-5.6-terra',
+    gpt55: id === 'sub/gpt-5.5', luna: id === LUNA, glm: id === GLM });
   return result === 'none' ? undefined : result;
 }
 /** preferred when it is of the stage's class, '' when that one is not offered; else the first offered default of the stage, ''
@@ -287,8 +276,10 @@ export const stageModel = (stage: Stage, models: readonly string[], preferred?: 
     root: ROOT_CASE.test(entry?.path ?? ''), archived: !!entry && placement(entry).zone === ARCHIVE,
     triage: models.includes(TRIAGE), opus: models.includes('claude-opus-5-5'),
   });
-  return { preferred: preferred ?? '', unavailable: '', triage: TRIAGE,
-    default: STAGE_DEFAULTS[stage].find(id => models.includes(id)) ?? '' }[choice];
+  if (choice !== 'default') return { preferred: preferred ?? '', unavailable: '', triage: TRIAGE }[choice];
+  return { none: '', opus: OPUS, luna: LUNA, glm: GLM }[rule('default_model', {
+    large: stage === 'large', opus: models.includes(OPUS), luna: models.includes(LUNA), glm: models.includes(GLM),
+  })];
 };
 /** The model stage a case runs next: large until large confirms, small after it, Playwright and complete included. */
 export const nextStage = (state: Pick<ScenarioState, 'next'>): Stage => rule('launch', {
@@ -298,32 +289,20 @@ export const nextStage = (state: Pick<ScenarioState, 'next'>): Stage => rule('la
 /** One YAML version from history newest first: the newest run of each stage and the first stage not confirmed. A stage
  * confirms on a strict pass started after the stage before it ended; its newest run of any status replaces an older pass. */
 export function scenarioState(entry: { path: string; hash: string; playwright?: boolean }, runs: readonly Run[]): ScenarioState {
-  const latest: Partial<Record<'large' | 'small' | 'replay', Run>> = {};
-  for (const run of runs) {
-    // Skip unrelated rows before marshalling a potentially large history.
-    if (run.casePath !== entry.path) continue;
-    const slot = rule('attempt', { same_case: true, same_hash: run.hash === entry.hash,
-      recording: !!run.recording, replay: run.engine === 'playwright', plain: run.engine === undefined,
-      large: run.stage === 'large', small: run.stage === 'small' });
-    if (slot !== 'ignore') latest[slot] ??= run;
-    if (latest.large && latest.small && latest.replay) break;
-  }
-  const { large, small, replay: playwright } = latest;
-  const passed = (run: Run | undefined, stage?: Stage) => rule('confirmed', {
-    passed: run?.status === 'passed', staged: stage !== undefined, model: run?.model !== undefined,
-    actual: run?.actualModel === run?.model, class_ok: modelStage(run?.model ?? '') === stage,
-    triage: run?.model === TRIAGE, accepted: acceptedDecision(run?.decision),
-    stage: run?.stage !== undefined, verified: run?.verifyDb === true,
-  }) === 'yes';
-  const after = (run: Run, before: Run) => Date.parse(run.startedAt ?? '') >= Date.parse(before.endedAt ?? '');
-  const next = decideStage({
-    largePassed: passed(large, 'large'),
-    smallPassed: passed(small, 'small'),
-    smallAfterLarge: !!small && !!large && after(small, large),
-    replayPassed: passed(playwright),
-    replayAfterSmall: !!playwright && !!small && after(playwright, small),
-    needsReplay: entry.playwright === true,
-  });
+  const history = runs.filter(row => row.casePath === entry.path);
+  const selection = backend().qualify(history.map(row => {
+    const model = modelStage(row.model ?? '');
+    return {
+      same_case: true, same_hash: row.hash === entry.hash, recording: !!row.recording, replay: row.engine === 'playwright',
+      plain: row.engine === undefined, large: row.stage === 'large', small: row.stage === 'small',
+      passed: row.status === 'passed', model: row.model !== undefined, actual: row.actualModel === row.model,
+      largeModel: model === 'large', smallModel: model === 'small', triage: row.model === TRIAGE,
+      accepted: row.decision !== undefined && acceptedDecision(row.decision), stage: row.stage !== undefined,
+      verified: row.verifyDb === true, start: Date.parse(row.startedAt ?? ''), end: Date.parse(row.endedAt ?? ''),
+    };
+  }), entry.playwright === true);
+  const { next } = selection;
+  const large = history[selection.large], small = history[selection.small], playwright = history[selection.replay];
   return { ...(large ? { large } : {}), ...(small ? { small } : {}), ...(playwright ? { playwright } : {}), complete: next === 'complete', next };
 }
 
@@ -449,9 +428,6 @@ function database(filename: string) {
   db.function('tp_retry', pure, (status, run, required, repeated) =>
     Number(rule('retry', { error: status === 'error', failed_run: run === 'failed', error_run: run === 'error',
       required: !!required, repeated: !!repeated }) === 'yes'));
-  db.function('tp_claim', pure, (status, assigned, target, running, blocked) =>
-    Number(rule('claim', { queued: status === 'queued', auto: assigned === null, local: target === LOCAL,
-      matches: assigned === target, running: !!running, blocked: !!blocked }) === 'yes'));
   db.function('tp_cancel', pure, (status, recording, cancelled) =>
     rule('cancel', { queued: status === 'queued', running: status === 'running',
       recording: recording !== null, cancelled: cancelled !== null }));
@@ -516,8 +492,8 @@ export function openStore(filename: string) {
   const insertReviews = db.prepare(`insert into run_reviews (run_id, model, status, requested_at)
     select ids.value, models.value, 'queued', ? from json_each(?) ids, json_each(?) models
     where tp_request_review((select status from run_reviews where run_id = ids.value and model = models.value order by id desc limit 1))`);
-  const claimOldestReview = db.prepare(`update run_reviews set status = 'running'
-    where id = (select id from run_reviews where status = 'queued' order by id limit 1) returning *`);
+  const pendingReviews = db.prepare("select id from run_reviews where status = 'queued'");
+  const takeReview = db.prepare("update run_reviews set status = 'running' where id = ? and status = 'queued' returning *");
   const finishRunningReview = db.prepare(`update run_reviews set status = ?, body = ?, trace_id = ?, finished_at = ?
     where id = ? and status = 'running'`);
   const interruptRunningReviews = db.prepare("update run_reviews set status = 'error', finished_at = ? where status = 'running' returning id");
@@ -574,10 +550,12 @@ export function openStore(filename: string) {
   const checkStage = (run: Run, saved: string | undefined) => {
     const refuse = (why: string) => new Error(`run ${run.id}: ${why}`);
     const { hash, casePath, engine, stage, model, mode, chain } = run;
-    if (typeof hash !== 'string' || !HASH.test(hash)) throw refuse('needs the case hash, 64 lowercase hex');
-    if (typeof casePath !== 'string' || !ROOT_CASE.test(casePath)) throw refuse(`path must match ${ROOT_CASE}`);
-    if (run.recording !== undefined) throw refuse('a recording has no stage');
-    const { next } = scenarioState({ path: casePath, hash, playwright: true }, selectCase.all(casePath).map((row) => toRun(row)!));
+    const input = rule('stage_input', { hash: typeof hash === 'string' && HASH.test(hash),
+      path: typeof casePath === 'string' && ROOT_CASE.test(casePath), recording: run.recording !== undefined });
+    if (input === 'hash') throw refuse('needs the case hash, 64 lowercase hex');
+    if (input === 'path') throw refuse(`path must match ${ROOT_CASE}`);
+    if (input === 'recording') throw refuse('a recording has no stage');
+    const { next } = scenarioState({ path: casePath, hash: hash!, playwright: true }, selectCase.all(casePath).map((row) => toRun(row)!));
     const gate = rule('engine', {
       replay: engine === 'playwright', defined: engine !== undefined, stage: stage !== undefined,
       model: model !== undefined, mode: mode !== undefined, chain: chain !== undefined, db: run.verifyDb === true,
@@ -638,16 +616,14 @@ export function openStore(filename: string) {
     const ids = selectArchivable.all().map((row) => String(row.id));
     return ids.length ? { archiveCount: ids.length, archiveKey: createHash('sha256').update(ids.join('\n')).digest('hex') } : { archiveCount: 0 };
   };
-  const claimOldest = db.prepare(`
+  // No SQL ranking. Read an unordered snapshot under BEGIN IMMEDIATE and apply
+  // only the coordinator's selected row, with the original status as a write guard.
+  const pendingRuns = db.prepare("select rowid as seq, target, queued_at from runs where status = 'queued'");
+  const occupancy = db.prepare(`select exists(select 1 from runs where target = :target and status = 'running') as running,
+    exists(select 1 from runs where target = :target and blocked) as blocked`);
+  const takeRun = db.prepare(`
     update runs set data = json_set(data, '$.status', 'running', '$.target', :target, '$.startedAt', :now)
-    where rowid = (
-      select rowid from runs
-      where status = 'queued' and tp_claim(status, target, :target,
-        exists (select 1 from runs where target = :target and status = 'running'),
-        exists (select 1 from runs where target = :target and blocked))
-      order by queued_at, rowid
-      limit 1)
-    returning data`);
+    where rowid = :seq and status = 'queued' returning data`);
   const finishRunning = db.prepare("update runs set data = :data where id = :id and status = 'running'");
   const interruptRunning = db.prepare(`
     update runs set data = json_set(data, '$.status', 'interrupted', '$.blocked', json('true'), '$.endedAt', ?)
@@ -695,11 +671,15 @@ export function openStore(filename: string) {
   /** Both changes or neither; null in update inherits the global choice, an absent key keeps the case's current one. */
   const setPolicies = (paths: readonly string[], update: { runModel?: string | null; reviews?: readonly string[] | null }): void => {
     const { runModel, reviews } = update;
-    if (!Array.isArray(paths) || !paths.every(path => typeof path === 'string' && path.startsWith('cases/') && !isEval(path))) {
+    const issue = rule('policy', {
+      paths: Array.isArray(paths) && paths.every(path => typeof path === 'string' && path.startsWith('cases/') && !isEval(path)),
+      model: runModel == null || isRunModel(runModel), reviews: reviews == null || isReviewList(reviews),
+    });
+    if (issue === 'paths') {
       throw new Error('case policy: paths must be browser cases');
     }
-    if (runModel !== undefined && runModel !== null && !isRunModel(runModel)) throw new Error('case policy: invalid run model');
-    if (reviews !== undefined && reviews !== null && !isReviewList(reviews)) {
+    if (issue === 'model') throw new Error('case policy: invalid run model');
+    if (issue === 'reviews') {
       throw new Error(`case policy: reviewers must be distinct ids from ${REVIEW_MODELS.join(', ')}`);
     }
     transaction(() => {
@@ -751,23 +731,28 @@ export function openStore(filename: string) {
     archiveBatch,
     /** Archives the set archiveKey names, checked under the write lock; 0 when that set changed since. */
     archive: (archiveKey: string): number =>
-      transaction(() => (archiveBatch().archiveKey === archiveKey ? Number(insertArchive.run(new Date().toISOString()).changes) : 0)),
+      transaction(() => (rule('write_archive', { any: !!archiveKey, exact: archiveBatch().archiveKey === archiveKey }) === 'yes' ? Number(insertArchive.run(new Date().toISOString()).changes) : 0)),
     /** Archives exactly these runs, checked under the write lock; 0 and nothing archived when any of them is not archivable. */
     archiveIds(ids: readonly string[]): number {
       const unique = [...new Set(ids)];
       const json = JSON.stringify(unique);
-      return transaction(() => (Number(countArchivableIds.get(json)!.n) === unique.length
+      return transaction(() => (rule('write_archive', { any: unique.length > 0, exact: Number(countArchivableIds.get(json)!.n) === unique.length }) === 'yes'
         ? Number(insertArchiveIds.run(new Date().toISOString(), json).changes) : 0));
     },
     /** Appends a note to a finished run, archived ones included. */
     addAnalysis(runId: string, note: Omit<RunAnalysis, 'createdAt'>): void {
       const { body, author, videoSec } = note;
-      if (typeof body !== 'string' || !body.trim() || body.length > 2000) throw new Error('analysis: body must be 1-2000 characters');
-      if (typeof author !== 'string' || !author.trim() || author.length > 100) throw new Error('analysis: author must be 1-100 characters');
-      if (videoSec !== undefined && !(Number.isFinite(videoSec) && videoSec >= 0)) throw new Error('analysis: videoSec must be a finite number >= 0');
+      const valid_body = typeof body === 'string' && !!body.trim() && body.length <= 2000;
+      const valid_author = typeof author === 'string' && !!author.trim() && author.length <= 100;
+      const valid_time = videoSec === undefined || (Number.isFinite(videoSec) && videoSec >= 0);
       const run = toRun(selectOne.get(runId));
-      if (!run) throw new Error(`run ${runId}: not found`);
-      assertTerminal(run);
+      if (rule('analysis', { valid_body, valid_author, valid_time, terminal: isTerminal(run?.status) }) === 'no') {
+        if (!valid_body) throw new Error('analysis: body must be 1-2000 characters');
+        if (!valid_author) throw new Error('analysis: author must be 1-100 characters');
+        if (!valid_time) throw new Error('analysis: videoSec must be a finite number >= 0');
+        if (!run) throw new Error(`run ${runId}: not found`);
+        assertTerminal(run);
+      }
       insertAnalysis.run(runId, body, author, new Date().toISOString(), videoSec ?? null);
     },
     analyses: (runId: string): RunAnalysis[] => selectAnalyses.all(runId).map((row) => ({
@@ -805,20 +790,27 @@ export function openStore(filename: string) {
       });
     },
     claimReview: (): Review | undefined => {
-      const row = transaction(() => claimOldestReview.get());
+      const row = transaction(() => {
+        const rows = pendingReviews.all();
+        const index = backend().pick(rows.map(r => ({ row: Number(r.id), queuedAt: '', queued: true,
+          matches: true, auto: false, local: false, running: false, blocked: false })));
+        return index < 0 ? undefined : takeReview.get(rows[index].id);
+      });
       return row && toReview(row);
     },
     finishReview(id: number, status: 'confirmed' | 'disputed' | 'unclear' | 'error', body: string, traceId?: string): void {
-      if (!ANSWERS.includes(status)) throw new Error(`review ${id}: status ${status} is not an answer`);
       const text = typeof body === 'string' ? body.trim() : '';
-      if (!text || text.length > 1200) throw new Error('review: body must be 1-1200 characters');
-      if ((status !== 'error' || traceId !== undefined) && !UUID.test(traceId ?? '')) throw new Error('review: traceId must be a UUID');
+      const issue = rule('review_result', { answer: ANSWERS.includes(status), text: !!text && text.length <= 1200,
+        error: status === 'error', trace: traceId !== undefined, valid_trace: UUID.test(traceId ?? '') });
+      if (issue === 'status') throw new Error(`review ${id}: status ${status} is not an answer`);
+      if (issue === 'body') throw new Error('review: body must be 1-1200 characters');
+      if (issue === 'trace') throw new Error('review: traceId must be a UUID');
       transaction(() => {
         const now = new Date().toISOString();
         if (!Number(finishRunningReview.run(status, text, traceId ?? null, now, id).changes)) {
           throw new Error(`review ${id}: not running`);
         }
-        if (status === 'error') retryRequired.run(now, id);
+        retryRequired.run(now, id);
       });
     },
     /** Record interrupted attempts and apply the same retry limit as for other errors. */
@@ -892,18 +884,26 @@ export function openStore(filename: string) {
       });
     },
     claim: (target: string): Run | undefined =>
-      transaction(() => toRun(claimOldest.get({ target, now: new Date().toISOString() }))),
+      transaction(() => {
+        const rows = pendingRuns.all();
+        const targetState = occupancy.get({ target })!;
+        const index = backend().pick(rows.map(r => ({ row: Number(r.seq), queuedAt: String(r.queued_at), queued: true,
+          auto: r.target === null, local: target === LOCAL, matches: r.target === target,
+          running: !!targetState.running, blocked: !!targetState.blocked })));
+        return index < 0 ? undefined : toRun(takeRun.get({ target, seq: rows[index].seq, now: new Date().toISOString() }));
+      }),
     finish(run: Run): void {
       assertTerminal(run);
       transaction(() => {
         // A run that is no longer running (interrupted by a restart) keeps the verdict already recorded.
         const queued = toRun(selectOne.get(run.id));
-        if (!queued || queued.status !== 'running') return;
+        const commit = rule('commit_run', { exists: !!queued, running: queued?.status === 'running',
+          cancelled: !!queued?.cancelled, interrupted: run.status === 'interrupted' });
+        if (!queued || commit === 'ignore') return;
         const { casePath, model, engine, stage, mode, chain, continuedFrom, batchId, requiredReviewModels: models } = queued;
         // A recording learns its hash only when it writes the YAML.
-        const hash = queued.recording ? run.hash : queued.hash;
-        const cancelled = rule('settle', { running: true, restart: false, cancelled: !!queued.cancelled,
-          interrupted: run.status === 'interrupted' }) === 'cancel' ? { error: CANCELLED } : {};
+        const hash = rule('version', { recording: !!queued.recording }) === 'recorded' ? run.hash : queued.hash;
+        const cancelled = commit === 'cancel' ? { error: CANCELLED } : {};
         const data = JSON.stringify({ ...run, ...cancelled, casePath, model, engine, stage, mode, chain, continuedFrom, batchId, hash, requiredReviewModels: models });
         const changed = Number(finishRunning.run({ id: run.id, data }).changes);
         // Only the update that ends the run queues reviews or a full run's next step, so a repeated finish adds neither.
