@@ -4,9 +4,9 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { encode, nextStage, type Facts, type Stage } from './stage.ts';
 
-const executable = fileURLToPath(new URL('../build/stage', import.meta.url));
-const bundled = fileURLToPath(new URL('../native/linux-x64/stage', import.meta.url));
-const digest = '2a8d933d166e60d8a502094b9a1bd93b1372e625186157fa52ad8c50a73e53d9';
+const executable = fileURLToPath(new URL('../build/core', import.meta.url));
+export const bundled = fileURLToPath(new URL('../native/linux-x64/core', import.meta.url));
+const digest = '4b85b59d39a4ed14aaca37a040b0b306cb49441333d59823a24f4b08e26b1e8f';
 
 // The stage0 executable needs no shared libraries. Expose only its file and standard streams.
 export function runWorker(input: string, binary = executable) {

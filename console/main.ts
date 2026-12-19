@@ -26,7 +26,7 @@ import { backend } from '../src/backend.ts';
 import { reportEndpoint } from './site.ts';
 
 const engine = backend();
-console.info('TestPigeon: stage engine %s', engine.name);
+console.info('TestPigeon: core engine %s', engine.name);
 if (engine.reason) console.warn('Rattle unavailable: %s', engine.reason);
 
 const project = fileURLToPath(new URL('..', import.meta.url));
@@ -68,7 +68,7 @@ const layerState = Layer.effect(
       store,
       dir,
       version: JSON.parse(readFileSync(join(project, 'package.json'), 'utf8')).version +
-        ' · Etape ' + engine.name + (engine.reason ? ' (Rattle indisponibil)' : ''),
+        ' · Motor ' + engine.name + (engine.reason ? ' (Rattle indisponibil)' : ''),
       port,
       csrf: randomBytes(32).toString('hex'),
       key: randomBytes(32),

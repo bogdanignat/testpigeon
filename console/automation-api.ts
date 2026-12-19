@@ -1,3 +1,4 @@
+import { rule } from '../src/backend.ts';
 import { isLocalCase, LOCAL } from './local-cases.ts';
 // Read side for the local MCP adapter. Launches and corrections go through the ordinary POST /runs and /cases/correction forms.
 import { createHmac } from 'node:crypto';
@@ -85,8 +86,6 @@ function stages(state: State, runs: Run[]) {
     ...(staged.length > 0 && { completeCount: staged.filter(c => scenarioState(c, history ??= state.store.list()).complete).length }),
   };
 }
-// An interrupted run never queued its reviewers, so its saved list asks for nothing.
-const requiredOf = (run: Run) => (run.status !== 'interrupted' && run.requiredReviewModels?.length ? run.requiredReviewModels : undefined);
 function status(state: State, batchId: string, offset: number) {
   const runsUrl = consoleOrigin(state.port) + '/runs';
   const runs = state.store.batch(batchId).filter(run => !isEval(run.casePath));
@@ -99,9 +98,11 @@ function status(state: State, batchId: string, offset: number) {
   let unverified = 0;
   for (const run of runs) {
     counts[run.status]++;
-    if (!['failed', 'error', 'interrupted'].includes(run.status)) continue;
+    const failure = rule('failure', { failed: run.status === 'failed', error: run.status === 'error',
+      interrupted: run.status === 'interrupted', reviewers: !!run.requiredReviewModels?.length });
+    if (failure === 'ignore') continue;
     const opinions = results.get(run.id) ?? [];
-    const required = requiredOf(run);
+    const required = failure === 'required' ? run.requiredReviewModels : undefined;
     const review = reviewState(opinions, required);
     reviews[review]++;
     const answers = required && requiredAnswers(required, opinions);
@@ -117,9 +118,10 @@ function status(state: State, batchId: string, offset: number) {
       url: runsUrl + '/' + encodeURIComponent(run.id),
     });
   }
-  const done = counts.queued + counts.running + reviews.pending === 0;
+  const batch = rule('batch', { queued: !!counts.queued, running: !!counts.running, pending: !!reviews.pending, missing: unverified > 0 });
+  const done = batch !== 'wait';
   return Response.jsonUnsafe({
-    batchId, count: runs.length, counts, reviews, done, stoppedUnverified: done && unverified > 0, unverified, ...saved(runs), ...stages(state, runs),
+    batchId, count: runs.length, counts, reviews, done, stoppedUnverified: batch === 'unverified', unverified, ...saved(runs), ...stages(state, runs),
     blocked: runs.some(run => run.blocked) || runs.some(run => run.status === 'queued' && state.store.isBlocked(run.target || TEST_URL)),
     pollAfterSeconds: done ? null : 30, failures,
     nextOffset: offset + 20 < failureCount ? offset + 20 : null,

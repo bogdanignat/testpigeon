@@ -46,9 +46,9 @@ for (const mode of ['auto', 'typescript']) {
     }
     assert.equal(response?.status, 200, logs);
     const page = await response!.text();
-    assert.ok(page.includes('Etape ' + engine.name), 'incorrect stage engine');
+    assert.ok(page.includes('Motor ' + engine.name), 'incorrect core engine');
     assert.ok(page.includes('cases/local/console.ts'), 'demo missing');
-    assert.ok(logs.includes('stage engine ' + engine.name));
+    assert.ok(logs.includes('core engine ' + engine.name));
     t.diagnostic('Active engine: ' + engine.name);
     if (!process.env.TESTPIGEON_BROWSER_TEST) return;
 
@@ -74,7 +74,7 @@ for (const mode of ['auto', 'typescript']) {
         assert.equal(run?.status, 'passed', run?.error ?? logs);
         assert.equal(run.steps.length, 3);
         assert.ok(run.steps.every((s: { status: string }) => s.status === 'passed'));
-        assert.equal(logs.includes('Rattle served the first stage decision'), engine.name === 'Rattle');
+        assert.equal(logs.includes('Rattle loaded 52 rules, 13082 decisions'), engine.name === 'Rattle');
         t.diagnostic('Demo passed: 3/3 browser checks');
         if (mode === 'auto') {
           execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', `

@@ -1,7 +1,7 @@
 TestPigeon
 Copyright (c) 2026 theZenNana and TestPigeon contributors
 
-The executable native/linux-x64/stage contains TestPigeon code and Rattle
+The executable native/linux-x64/core contains TestPigeon code and Rattle
 library code built from anthropics/rattle at revision
 3237c1496bb7566637d2bacf51c67d8c984d4e56.
 

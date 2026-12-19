@@ -15,7 +15,7 @@ export const localTests: LocalCase[] = [{
     });
     await step('Verifică motorul afișat și alegerea etapei Playwright', async () => {
       const engine = backend();
-      await page.locator('footer').filter({ hasText: 'Etape ' + engine.name }).first().waitFor();
+      await page.locator('footer').filter({ hasText: 'Motor ' + engine.name }).first().waitFor();
       const next = engine.decide({
         largePassed: true, smallPassed: true, smallAfterLarge: true,
         replayPassed: false, replayAfterSmall: false, needsReplay: true,

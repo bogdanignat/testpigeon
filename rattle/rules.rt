@@ -1,0 +1,349 @@
+// The order of arguments defines the bits on the wire, most significant first.
+// Each result is the zero-based index of a label on the preceding line.
+
+// large small playwright complete
+#[total]
+fn next_stage(large: bool, small: bool, ordered: bool, replay: bool, after: bool, required: bool) -> u8 {
+    if !large { 0 } else if !small || !ordered { 1 }
+    else if required && (!replay || !after) { 2 } else { 3 }
+}
+
+// ignore large small replay
+#[total]
+fn attempt(same_case: bool, same_hash: bool, recording: bool, replay: bool, plain: bool, large: bool, small: bool) -> u8 {
+    if !same_case || !same_hash || recording { 0 }
+    else if replay { 3 } else if plain && large { 1 } else if plain && small { 2 } else { 0 }
+}
+
+// no yes
+#[total]
+fn confirmed(passed: bool, staged: bool, model: bool, actual: bool, class_ok: bool, triage: bool,
+             accepted: bool, stage: bool, verified: bool) -> u8 {
+    if !passed { 0 } else if staged {
+        if model && actual && class_ok && (!triage || accepted) { 1 } else { 0 }
+    } else if !model && !stage && verified { 1 } else { 0 }
+}
+
+// invalid rejected accepted
+#[total]
+fn decision(viewport: bool, digest: bool, low: bool, trace: bool, answer: bool, rejected: bool) -> u8 {
+    if viewport != digest || low != trace || trace != answer { 0 }
+    else if rejected { 1 } else { 2 }
+}
+
+// ok model hash triage visual mismatch agent
+#[total]
+fn evidence(model: bool, hash: bool, triage: bool, triage_kind: bool, decision: bool, valid: bool,
+            summary: bool, same: bool, visual: bool, agent: bool, opus: bool) -> u8 {
+    if !model { 1 } else if !hash { 2 }
+    else if (triage || triage_kind || decision) && (!triage || !triage_kind || !valid || summary) { 3 }
+    else if visual && !same { 4 } else if summary && !same { 5 }
+    else if agent && !opus { 6 } else { 0 }
+}
+
+// none large small
+#[total]
+fn model_class(large: bool, small: bool) -> u8 {
+    if large { 1 } else if small { 2 } else { 0 }
+}
+
+// default preferred unavailable triage
+#[total]
+fn stage_model(preferred_class: bool, preferred_triage: bool, offered: bool, large: bool, replay: bool,
+               root: bool, archived: bool, triage: bool, opus: bool) -> u8 {
+    if preferred_class && !preferred_triage { if offered { 1 } else { 2 } }
+    else if large && replay && root && !archived && triage && opus { 3 } else { 0 }
+}
+
+// no yes
+#[total]
+fn eligible(eval: bool, flow: bool, haiku: bool, flow_model: bool, triage: bool, routed: bool,
+            opus: bool, images: bool, native: bool) -> u8 {
+    if eval { if haiku { 1 } else { 0 } }
+    else if flow { if flow_model { 1 } else { 0 } }
+    else if !triage && (!routed || (opus && images && native)) { 1 } else { 0 }
+}
+
+// haiku chosen unavailable luna first
+#[total]
+fn execution(eval: bool, chosen: bool, eligible: bool, flow: bool, haiku: bool, luna: bool) -> u8 {
+    if eval { 0 } else if chosen { if eligible { 1 } else { 2 } }
+    else if flow { if haiku { 0 } else { 2 } } else if luna { 3 } else { 4 }
+}
+
+// none large small
+#[total]
+fn launch(replay: bool, staged: bool, force_large: bool, full: bool, needs_large: bool) -> u8 {
+    if replay || !staged { 0 } else if force_large || full || needs_large { 1 } else { 2 }
+}
+
+// ok visual missing useless archived early
+#[total]
+fn replay_gate(visual: bool, deterministic: bool, useless: bool, archived: bool, ready: bool, complete: bool) -> u8 {
+    if visual { 1 } else if !deterministic { 2 } else if useless { 3 } else if archived { 4 }
+    else if ready || complete { 0 } else { 5 }
+}
+
+// ok shape early unknown staged
+#[total]
+fn engine(replay: bool, defined: bool, stage: bool, model: bool, mode: bool, chain: bool, db: bool,
+          ready: bool, complete: bool) -> u8 {
+    if replay {
+        if stage || model || mode || chain || !db { 1 } else if ready || complete { 0 } else { 2 }
+    } else if defined { 3 } else { 4 }
+}
+
+// ok stage model mode mismatch
+#[total]
+fn stage_gate(large: bool, small: bool, matches: bool, mode: bool, full: bool, force_large: bool, force_small: bool) -> u8 {
+    if !large && !small { 1 } else if !matches { 2 }
+    else if mode && !full && !force_large && !force_small { 3 }
+    else if mode && small != force_small { 4 } else { 0 }
+}
+
+// ok db chain saved unexpected
+#[total]
+fn chain_gate(full: bool, db: bool, small: bool, replay_flag: bool, saved_small: bool, same: bool, chain: bool) -> u8 {
+    if full {
+        if !db { 1 } else if !small || !replay_flag { 2 } else if saved_small && !same { 3 } else { 0 }
+    } else if chain { 4 } else { 0 }
+}
+
+// ok order saved
+#[total]
+fn order(needed: bool, large: bool, explicit: bool, saved_class: bool, same: bool) -> u8 {
+    if !needed && !(large && explicit) { 1 } else if saved_class && !same { 2 } else { 0 }
+}
+
+// no yes
+#[total]
+fn local(target: bool, replay: bool, db: bool, model: bool, stage: bool, mode: bool, chain: bool, recording: bool, hash: bool) -> u8 {
+    if target && replay && db && !model && !stage && !mode && !chain && !recording && hash { 1 } else { 0 }
+}
+
+// no yes
+#[total]
+fn conflict(active: bool, full: bool, active_full: bool) -> u8 {
+    if active && (full || active_full) { 1 } else { 0 }
+}
+
+// no yes
+#[total]
+fn claim(queued: bool, auto: bool, local: bool, matches: bool, running: bool, blocked: bool) -> u8 {
+    if queued && !running && !blocked && (matches || (auto && !local)) { 1 } else { 0 }
+}
+
+// ignore interrupt abort
+#[total]
+fn cancel(queued: bool, running: bool, recording: bool, cancelled: bool) -> u8 {
+    if recording { 0 } else if queued { 1 } else if running && !cancelled { 2 } else { 0 }
+}
+
+// no yes
+#[total]
+fn terminal(passed: bool, failed: bool, error: bool, interrupted: bool) -> u8 {
+    if passed || failed || error || interrupted { 1 } else { 0 }
+}
+
+// no yes
+#[total]
+fn archive(terminal: bool, blocked: bool, archived: bool) -> u8 {
+    if terminal && !blocked && !archived { 1 } else { 0 }
+}
+
+// no yes
+#[total]
+fn unblock(blocked: bool, queued: bool, running: bool) -> u8 {
+    if blocked && !queued && !running { 1 } else { 0 }
+}
+
+// stop review advance
+#[total]
+fn finish(changed: bool, failed: bool, error: bool, eval: bool, full: bool, passed: bool, blocked: bool, cancelled: bool) -> u8 {
+    if !changed { 0 } else if (failed || error) && !eval { 1 }
+    else if full && passed && !blocked && !cancelled { 2 } else { 0 }
+}
+
+// stop small replay
+#[total]
+fn continuation(small: bool, parent_large: bool, replay: bool, parent_small: bool) -> u8 {
+    if small && parent_large { 1 } else if replay && parent_small { 2 } else { 0 }
+}
+
+// skip local custom global
+#[total]
+fn reviewers(eval: bool, local: bool, custom: bool) -> u8 {
+    if eval { 0 } else if local { 1 } else if custom { 2 } else { 3 }
+}
+
+// none pending validated attention
+#[total]
+fn review(any: bool, pending: bool, confirmed: bool, required: bool, complete: bool) -> u8 {
+    if !any { 0 } else if pending { 1 } else if confirmed && (!required || complete) { 2 } else { 3 }
+}
+
+// no yes
+#[total]
+fn reviewable(terminal: bool, eval: bool) -> u8 {
+    if terminal && !eval { 1 } else { 0 }
+}
+
+// no yes
+#[total]
+fn retry(error: bool, failed_run: bool, error_run: bool, required: bool, repeated: bool) -> u8 {
+    if error && (failed_run || error_run) && required && !repeated { 1 } else { 0 }
+}
+
+// passed interrupted error failed
+#[total]
+fn summary(success: bool, interrupted: bool, infrastructure: bool, fatal: bool, failed: bool) -> u8 {
+    if success { 0 } else if interrupted { 1 } else if infrastructure || fatal || !failed { 2 } else { 3 }
+}
+
+// passed interrupted error failed
+#[total]
+fn local_result(aborted: bool, error: bool, steps: bool, bad_step: bool) -> u8 {
+    if aborted { 1 } else if !steps { 2 } else if error || bad_step { 3 } else { 0 }
+}
+
+// ok exit empty step
+#[total]
+fn replay_result(success: bool, clean_exit: bool, steps: bool, bad_step: bool) -> u8 {
+    if !success { 0 } else if !clean_exit { 1 } else if !steps { 2 } else if bad_step { 3 } else { 0 }
+}
+
+// keep rejected replay_gap proof_gap timeout interrupted
+#[total]
+fn verdict(timeout: bool, stopped: bool, proof: bool, replay: bool, rejected: bool) -> u8 {
+    if timeout { 4 } else if stopped { 5 } else if proof { 3 } else if replay { 2 }
+    else if rejected { 1 } else { 0 }
+}
+
+// error interrupted
+#[total]
+fn exception(aborted: bool) -> u8 {
+    if aborted { 1 } else { 0 }
+}
+
+// no yes
+#[total]
+fn block(cleanup_failed: bool, survivors: bool, crashed: bool) -> u8 {
+    if cleanup_failed || survivors || crashed { 1 } else { 0 }
+}
+
+// ignore optional required
+#[total]
+fn failure(failed: bool, error: bool, interrupted: bool, reviewers: bool) -> u8 {
+    if !failed && !error && !interrupted { 0 }
+    else if interrupted || !reviewers { 1 } else { 2 }
+}
+
+// wait done unverified
+#[total]
+fn batch(queued: bool, running: bool, pending: bool, missing: bool) -> u8 {
+    if queued || running || pending { 0 } else if missing { 2 } else { 1 }
+}
+
+// no yes
+#[total]
+fn answer(confirmed: bool, disputed: bool, unclear: bool) -> u8 {
+    if confirmed || disputed || unclear { 1 } else { 0 }
+}
+
+// no yes
+#[total]
+fn request_review(previous: bool, error: bool) -> u8 {
+    if !previous || error { 1 } else { 0 }
+}
+
+// ok status continuation local staged model
+#[total]
+fn enqueue(queued: bool, continuation: bool, local: bool, stage: bool, engine: bool, mode: bool,
+           chain: bool, configured: bool, matches: bool) -> u8 {
+    if !queued { 1 } else if continuation { 2 } else if local { 3 }
+    else if stage || engine || mode || chain { 4 } else if configured && !matches { 5 } else { 0 }
+}
+
+// ok status target start options path
+#[total]
+fn recording(running: bool, recording: bool, db: bool, target: bool, start: bool, hash: bool, model: bool,
+             mode: bool, chain: bool, continuation: bool, path: bool) -> u8 {
+    if !running || !recording || !db { 1 } else if !target { 2 } else if !start { 3 }
+    else if hash || model || mode || chain || continuation { 4 } else if !path { 5 } else { 0 }
+}
+
+// ok model target
+#[total]
+fn submit_mode(auto: bool, full: bool, replay: bool, test: bool, db: bool) -> u8 {
+    if !auto { 1 } else if (full || replay) && (!test || !db) { 2 } else { 0 }
+}
+
+// no yes
+#[total]
+fn replay_target(auto: bool, test: bool, db: bool) -> u8 {
+    if auto && test && db { 1 } else { 0 }
+}
+
+// allow refuse triage
+#[total]
+fn route(model: bool, opus: bool, triage: bool, large: bool, native: bool, ported: bool, gateway: bool, eligible: bool) -> u8 {
+    if large && native && triage { 2 } else if large && native && opus { 0 }
+    else if model && ((!ported && !gateway) || !eligible) { 1 } else { 0 }
+}
+
+// none missing exit
+#[total]
+fn proof_gap(passed: bool, proved: bool, clean_exit: bool) -> u8 {
+    if !passed { 0 } else if !proved { 1 } else if !clean_exit { 2 } else { 0 }
+}
+
+// passed interrupted failed error
+#[total]
+fn process_result(evidence: bool, count: bool, success: bool, stopped: bool, clean: bool, aborted: bool, failed: bool) -> u8 {
+    if evidence && count && success && !stopped && clean { 0 } else if aborted { 1 }
+    else if failed { 2 } else { 3 }
+}
+
+// no yes
+#[total]
+fn same_request(model: bool, parent: bool, auto: bool, target: bool, eval: bool, db: bool, engine: bool,
+                stage: bool, versioned: bool, hash: bool, mode: bool, chain: bool) -> u8 {
+    if model && parent && (auto || target) && (eval || db) && engine && stage &&
+       (!versioned || hash) && mode && chain { 1 } else { 0 }
+}
+
+// ok inactive archived
+#[total]
+fn activity(useless: bool, archived: bool) -> u8 {
+    if useless { 1 } else if archived { 2 } else { 0 }
+}
+
+// no yes
+#[total]
+fn local_request(auto: bool, disabled: bool, explicit: bool, inactive: bool) -> u8 {
+    if auto && !disabled && !explicit && !inactive { 1 } else { 0 }
+}
+
+// ok case replay
+#[total]
+fn rerun(same: bool, previous_replay: bool, replay: bool, local: bool) -> u8 {
+    if !same { 1 } else if previous_replay && !replay && !local { 2 } else { 0 }
+}
+
+// no yes
+#[total]
+fn busy(queued: bool, running: bool) -> u8 {
+    if queued || running { 1 } else { 0 }
+}
+
+// normal skipped passed
+#[total]
+fn step(skipped: bool, success: bool) -> u8 {
+    if skipped { 1 } else if success { 2 } else { 0 }
+}
+
+// keep interrupt cancel
+#[total]
+fn settle(running: bool, restart: bool, cancelled: bool, interrupted: bool) -> u8 {
+    if running && restart { 1 } else if running && cancelled && interrupted { 2 } else { 0 }
+}

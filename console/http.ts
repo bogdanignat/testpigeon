@@ -1,3 +1,4 @@
+import { rule } from '../src/backend.ts';
 import { isLocalCase, LOCAL } from './local-cases.ts';
 import { reportEndpoint } from './site.ts';
 // HTTP side of the Midscene console. Pages and forms answer on 127.0.0.1; reports on 127.0.0.2, since a report is an
@@ -23,7 +24,7 @@ import { ARCHIVE, placement } from './categories.ts';
 import { eligibleModels, executionModel, isReviewModel } from './models.ts';
 import { CASE_PATH, playwrightSpec } from './playwright-plan.ts';
 import { openScreenshot, openVideo, runArtifacts, videos } from './screenshots.ts';
-import { isEval, nextStage, openStore, scenarioState, stageModel, type Placement, type Run, type Store } from './store.ts';
+import { isEval, openStore, scenarioState, stageModel, type Placement, type Run, type Store } from './store.ts';
 import { css } from './style.ts';
 import { areas, releases } from './run-tags.ts';
 import { kindOf, render, renderRerun, script, tabHref, TEST_URL, type View } from './views.ts';
@@ -356,20 +357,25 @@ const readForm = Effect.fnUntraced(function* (request: HttpServerRequest.HttpSer
 
 const SUBMIT_FIELDS = new Set(['csrf', 'requestId', 'casePath', 'model', 'target', 'parentId', 'verifyDb', 'engine', 'playwrightAll', 'mode']);
 const MODES = ['large', 'small', 'full', 'playwright'];
-const PLAYWRIGHT_NEXT = ['playwright', 'complete'];
 
-const inactive = (entry: Case, useless: Set<string>, groups: Map<string, Placement>) =>
-  useless.has(entry.path) ? `${entry.path} este marcat inutil.`
-  : placement({ ...entry, placement: groups.get(entry.path) ?? entry.placement }).zone === ARCHIVE ? `${entry.path} este în Arhivă.`
-  : undefined;
+const inactive = (entry: Case, useless: Set<string>, groups: Map<string, Placement>) => {
+  const state = rule('activity', { useless: useless.has(entry.path),
+    archived: placement({ ...entry, placement: groups.get(entry.path) ?? entry.placement }).zone === ARCHIVE });
+  return { ok: undefined, inactive: `${entry.path} este marcat inutil.`, archived: `${entry.path} este în Arhivă.` }[state];
+};
 
 // Why the case may not run or export as Playwright now, or undefined: only a deterministic case, active and outside the
 // archive, whose Midscene stages passed on its current version. The caller has checked that the catalog has it valid.
-const playwrightRefusal = (entry: Case, history: readonly Run[], useless: Set<string>, groups: Map<string, Placement>) =>
-  entry.playwright === false ? `${entry.path} este vizual: rulează doar cu Midscene.`
-  : entry.playwright !== true ? `${entry.path} nu are test Playwright.`
-  : inactive(entry, useless, groups) ?? (PLAYWRIGHT_NEXT.includes(scenarioState(entry, history).next) ? undefined
-  : `${entry.path} trece întâi etapele Midscene mare și mică pe versiunea curentă.`);
+const playwrightRefusal = (entry: Case, history: readonly Run[], useless: Set<string>, groups: Map<string, Placement>) => {
+  const next = scenarioState(entry, history).next;
+  const gate = rule('replay_gate', { visual: entry.playwright === false, deterministic: entry.playwright === true,
+    useless: useless.has(entry.path), archived: placement({ ...entry, placement: groups.get(entry.path) ?? entry.placement }).zone === ARCHIVE,
+    ready: next === 'playwright', complete: next === 'complete' });
+  return { ok: undefined, visual: `${entry.path} este vizual: rulează doar cu Midscene.`,
+    missing: `${entry.path} nu are test Playwright.`, useless: `${entry.path} este marcat inutil.`,
+    archived: `${entry.path} este în Arhivă.`,
+    early: `${entry.path} trece întâi etapele Midscene mare și mică pe versiunea curentă.` }[gate];
+};
 
 // An explicit mode runs only an active root case the catalog stages (playwright true or false).
 const modeRefusal = (entry: Case, useless: Set<string>, groups: Map<string, Placement>) =>
@@ -417,8 +423,10 @@ const submit = Effect.gen(function* () {
     if (all('engine').length || all('parentId').length || everyPlaywright || rerunOf !== undefined) {
       return yield* list(request, 'Un mod nu se amestecă cu engine, playwrightAll sau o reluare.', 400);
     }
-    if (model !== 'auto') return yield* list(request, 'Un mod alege singur modelul: model=auto.', 400);
-    if ((mode === 'full' || mode === 'playwright') && (target !== TEST_URL || verifyDb !== 'true')) {
+    const policy = rule('submit_mode', { auto: model === 'auto', full: mode === 'full', replay: mode === 'playwright',
+      test: target === TEST_URL, db: verifyDb === 'true' });
+    if (policy === 'model') return yield* list(request, 'Un mod alege singur modelul: model=auto.', 400);
+    if (policy === 'target') {
       return yield* list(request, 'full și playwright rulează doar pe ținta de test, cu verifyDb=true.', 400);
     }
   }
@@ -426,7 +434,7 @@ const submit = Effect.gen(function* () {
   if (everyPlaywright && (one('playwrightAll') !== '1' || !playwright || all('casePath').length || all('parentId').length || rerunOf !== undefined)) {
     return yield* list(request, 'playwrightAll=1 cere engine=playwright și ține locul cazurilor; nu se amestecă cu casePath sau cu o reluare.', 400);
   }
-  if (playwright && (model !== 'auto' || target !== TEST_URL)) return yield* list(request, 'Playwright rulează fără model (model=auto) și doar pe ținta de test.', 400);
+  if (playwright && rule('replay_target', { auto: model === 'auto', test: target === TEST_URL, db: true }) === 'no') return yield* list(request, 'Playwright rulează fără model (model=auto) și doar pe ținta de test.', 400);
   // This batch's own runs stay out of the stages: a resent form computes what the first send did, never the next stage.
   const history = state.store.qualificationRuns().filter((run) => run.batchId !== requestId);
   const useless = state.store.useless();
@@ -435,14 +443,15 @@ const submit = Effect.gen(function* () {
   // Every ready case skips one whose Playwright run, a full chain's included, is active on this version: else the busy
   // check below would refuse the whole batch for one case.
   const pending = (entry: Case) => history.some((run) => run.engine === 'playwright' && run.casePath === entry.path &&
-    run.hash === entry.hash && (run.status === 'queued' || run.status === 'running'));
+    run.hash === entry.hash && rule('busy', { queued: run.status === 'queued', running: run.status === 'running' }) === 'yes');
   const cases = everyPlaywright
     ? state.cases().filter((entry) => !isLocalCase(entry.path) && entry.error === undefined && !playwrightRefusal(entry, history, useless, groups) && !pending(entry))
     : [...new Set(all('casePath'))].map((path) => catalog.get(path));
   if (everyPlaywright && cases.length === 0) return yield* list(request, 'Niciun test Playwright nu e gata pe versiunea curentă a cazului.', 409);
   if (cases.length === 0 || !cases.every((entry): entry is Case => entry !== undefined && entry.error === undefined)) return yield* list(request, 'Caz necunoscut sau invalid', 400);
   const local = cases.filter(entry => isLocalCase(entry.path));
-  if (local.length && (model !== 'auto' || verifyDb === 'false' || runMode || local.some(entry => inactive(entry, useless, groups)))) {
+  if (local.length && rule('local_request', { auto: model === 'auto', disabled: verifyDb === 'false',
+    explicit: !!runMode, inactive: local.some(entry => inactive(entry, useless, groups)) }) === 'no') {
     return yield* list(request, 'Scenariile locale active rulează cu Playwright, fără model, cu baza izolată.', 409);
   }
   const early = mode === 'small' ? cases.find((entry) => scenarioState(entry, history).next === 'large') : undefined;
@@ -454,8 +463,11 @@ const submit = Effect.gen(function* () {
   const caseModels = state.store.caseModels();
   const preferred = (entry: Case) => caseModels.get(entry.path) ?? defaultModel;
   // A case without a Midscene stage (playwright absent, or a Playwright run) keeps the model rules it had before stages.
-  const stages = cases.map((entry) => playwright || entry.playwright === undefined ? undefined
-    : runMode === 'large' || runMode === 'full' ? 'large' : nextStage(scenarioState(entry, history)));
+  const stages = cases.map(entry => {
+    const stage = rule('launch', { replay: playwright, staged: entry.playwright !== undefined,
+      force_large: runMode === 'large', full: runMode === 'full', needs_large: scenarioState(entry, history).next === 'large' });
+    return stage === 'none' ? undefined : stage;
+  });
   const models = cases.map((entry, index) => {
     const stage = stages[index];
     return stage ? stageModel(stage, state.models, preferred(entry), { ...entry, placement: groups.get(entry.path) ?? entry.placement })
@@ -478,8 +490,10 @@ const submit = Effect.gen(function* () {
   if (parentId !== undefined) {
     const parent = state.store.get(parentId);
     if (!parent) return yield* list(request, 'Rularea de reluat nu există', 404);
-    if (cases.some((entry) => entry.path !== parent.casePath)) return yield* list(request, 'O reluare rulează doar cazul rulării ei', 400);
-    if (parent.engine === 'playwright' && !playwright && !isLocalCase(parent.casePath)) return yield* list(request, 'O rulare Playwright se reia tot cu Playwright.', 400);
+    const check = rule('rerun', { same: cases.every(entry => entry.path === parent.casePath),
+      previous_replay: parent.engine === 'playwright', replay: playwright, local: isLocalCase(parent.casePath) });
+    if (check === 'case') return yield* list(request, 'O reluare rulează doar cazul rulării ei', 400);
+    if (check === 'replay') return yield* list(request, 'O rulare Playwright se reia tot cu Playwright.', 400);
     if (verifyDb === undefined) checkDb = parent.verifyDb !== false;
   }
   if (playwright && !checkDb) return yield* list(request, 'Playwright verifică mereu baza de date: verifyDb=true.', 400);
@@ -512,16 +526,18 @@ const submit = Effect.gen(function* () {
   const sent = state.store.batch(requestId).filter((run) => run.continuedFrom === undefined);
   const reused = sent.length > 0 && (sent.length !== runs.length || runs.some((run) => {
     const stored = sent.find((other) => other.id === run.id);
-    return !stored || stored.model !== run.model || stored.parentId !== run.parentId || (run.target !== undefined && stored.target !== run.target) ||
-      (!isEval(run.casePath) && (stored.verifyDb ?? true) !== run.verifyDb) || stored.engine !== run.engine || stored.stage !== run.stage ||
-      ((run.engine ?? run.stage) !== undefined && stored.hash !== run.hash) || stored.mode !== run.mode ||
-      stored.chain?.smallModel !== run.chain?.smallModel || stored.chain?.playwright !== run.chain?.playwright;
+    return !stored || rule('same_request', { model: stored.model === run.model, parent: stored.parentId === run.parentId,
+      auto: run.target === undefined, target: stored.target === run.target, eval: isEval(run.casePath),
+      db: (stored.verifyDb ?? true) === run.verifyDb, engine: stored.engine === run.engine, stage: stored.stage === run.stage,
+      versioned: (run.engine ?? run.stage) !== undefined, hash: stored.hash === run.hash, mode: stored.mode === run.mode,
+      chain: stored.chain?.smallModel === run.chain?.smallModel && stored.chain?.playwright === run.chain?.playwright }) === 'no';
   }));
   if (reused) return yield* list(request, 'Formularul a fost trimis deja cu alte alegeri. Reîncarcă pagina.', 409);
   if (!sent.length) {
     // A full chain, its continued runs included, runs alone on its case: nothing else starts while one of them is active.
     const busy = runs.find((run) => history.some((other) => other.casePath === run.casePath &&
-      (other.status === 'queued' || other.status === 'running') && (run.mode === 'full' || other.mode === 'full')));
+      rule('conflict', { active: rule('busy', { queued: other.status === 'queued', running: other.status === 'running' }) === 'yes',
+        full: run.mode === 'full', active_full: other.mode === 'full' }) === 'yes'));
     if (busy) return yield* list(request, `${busy.casePath} are deja o rulare în coadă sau în lucru, iar un lanț full nu se suprapune cu alta.`, 409);
     // enqueue freezes these reviewers on each browser run; one that is no longer available stops the whole form here.
     const rules = state.store.caseReviews();

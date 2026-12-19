@@ -7,7 +7,7 @@ import { ARCHIVE, CHAT, evalPrefix, isEval, placement, type CategoryCase, type P
 import { isReviewModel, REVIEW_MODELS, TRIAGE, type ReviewModel } from './models.ts';
 import { acceptedDecision, type StageProof } from './stage-proof.ts';
 import { openScenarios } from './scenarios.ts';
-import { decideStage } from '../src/backend.ts';
+import { decideStage, rule } from '../src/backend.ts';
 
 export { isEval, type Placement } from './categories.ts';
 export { isReviewModel, REVIEW_MODELS, type ReviewModel } from './models.ts';
@@ -215,7 +215,7 @@ export const zoneMatches = (evals: boolean, filter: string | undefined, zone: st
 const toRun = (row: Record<string, unknown> | undefined) => (row ? (JSON.parse(String(row.data)) as Run) : undefined);
 
 const assertTerminal = (run: Run) => {
-  if (run.status === 'queued' || run.status === 'running') throw new Error(`run ${run.id}: status ${run.status} is not terminal`);
+  if (!isTerminal(run.status)) throw new Error(`run ${run.id}: status ${run.status} is not terminal`);
 };
 
 const joined = ' from runs left join run_media on runs.id = run_media.run_id';
@@ -223,21 +223,22 @@ const hasMedia = '(screenshot_count > 0 or has_video = 1)';
 const enabled = (value?: string | boolean) => value === '1' || value === true;
 const PAGE_SIZE = 50;
 const CANCELLED = 'Anulată din consolă';
-const terminal = "status in ('passed','failed','error','interrupted')";
+const isTerminal = (status: unknown) => rule('terminal', {
+  passed: status === 'passed', failed: status === 'failed', error: status === 'error', interrupted: status === 'interrupted',
+}) === 'yes';
+const terminal = "tp_terminal(status)";
 // The one rule for current vs archived history, on any query that reads runs.
 const scope = (archive?: string | boolean) =>
   `${enabled(archive) ? '' : 'not '}exists (select 1 from run_archive where run_archive.run_id = runs.id)`;
 // What one click archives: finished, not holding a target, still current. Queued, running and blocked runs stay.
-const archivable = `${terminal} and coalesce(blocked, 0) = 0 and ${scope()}`;
-// What a model can review: a finished browser run, archived or not.
-const reviewable = `${terminal} and data ->> 'casePath' not glob '${evalPrefix}*'`;
-// reviewState in SQL: only the latest review of each model counts, and a failure needs one from every required model.
-const runReviewState = `(select case when count(*) = 0 then 'none'
-    when sum(run_reviews.status in ('queued','running')) then 'pending'
-    when min(run_reviews.status = 'confirmed') and (runs.status not in ('failed','error') or not exists (
+const archivable = `tp_archive(${terminal}, blocked, ${scope(true)})`;
+const reviewable = `tp_reviewable(${terminal}, data ->> 'casePath' glob '${evalPrefix}*')`;
+
+// Both the SQL filter and the in-memory view use the same review decision.
+const runReviewState = `(select tp_review(count(*), sum(run_reviews.status in ('queued','running')),
+    min(run_reviews.status = 'confirmed'), runs.status in ('failed','error'), not exists (
       select 1 from json_each(runs.data, '$.requiredReviewModels') required
-      where required.value not in (select model from run_reviews mine where mine.run_id = runs.id))) then 'validated'
-    else 'attention' end
+      where required.value not in (select model from run_reviews mine where mine.run_id = runs.id)))
   from run_reviews where id in (select max(id) from run_reviews where run_id = runs.id group by model))`;
 
 export function latestReviews(reviews: Review[]) {
@@ -248,16 +249,21 @@ export function latestReviews(reviews: Review[]) {
 
 export function requiredAnswers(models: readonly string[], reviews: Review[]): number {
   const latest = latestReviews(reviews);
-  return models.filter(model => ['confirmed', 'disputed', 'unclear'].includes(latest.get(model)?.status ?? '')).length;
+  return models.filter(model => {
+    const status = latest.get(model)?.status;
+    return rule('answer', { confirmed: status === 'confirmed', disputed: status === 'disputed', unclear: status === 'unclear' }) === 'yes';
+  }).length;
 }
 
 /** required: the run's requiredReviewModels when it failed or errored; another model's answer never stands in for one. */
 export function reviewState(reviews: Review[], required: readonly string[] = []): ReviewState {
   const latest = latestReviews(reviews);
   const statuses = [...latest.values()].map((review) => review.status);
-  return !statuses.length ? 'none'
-    : statuses.some((status) => status === 'queued' || status === 'running') ? 'pending'
-    : statuses.every((status) => status === 'confirmed') && required.every((model) => latest.has(model)) ? 'validated' : 'attention';
+  return rule('review', {
+    any: statuses.length > 0, pending: statuses.some(s => s === 'queued' || s === 'running'),
+    confirmed: statuses.every(s => s === 'confirmed'), required: required.length > 0,
+    complete: required.every(model => latest.has(model)),
+  });
 }
 
 // The models of each class. The large ones after Opus 5.5 run only as an explicit preference and keep their history valid.
@@ -267,30 +273,48 @@ const STAGE_MODELS: Record<Stage, readonly string[]> = {
 };
 // Defaults outside the automatic Gemini check of active deterministic cases.
 const STAGE_DEFAULTS: Record<Stage, readonly string[]> = { large: ['claude-opus-5-5'], small: STAGE_MODELS.small };
-export const modelStage = (id: string): Stage | undefined =>
-  STAGE_MODELS.large.includes(id) ? 'large' : STAGE_MODELS.small.includes(id) ? 'small' : undefined;
+export function modelStage(id: string): Stage | undefined {
+  const result = rule('model_class', { large: STAGE_MODELS.large.includes(id), small: STAGE_MODELS.small.includes(id) });
+  return result === 'none' ? undefined : result;
+}
 /** preferred when it is of the stage's class, '' when that one is not offered; else the first offered default of the stage, ''
  * when none is. */
 export const stageModel = (stage: Stage, models: readonly string[], preferred?: string,
-  entry?: CategoryCase & { playwright?: boolean }): string =>
-  preferred !== undefined && preferred !== TRIAGE && modelStage(preferred) === stage ? (models.includes(preferred) ? preferred : '')
-  : stage === 'large' && entry?.playwright && ROOT_CASE.test(entry.path) && placement(entry).zone !== ARCHIVE &&
-      models.includes(TRIAGE) && models.includes('claude-opus-5-5') ? TRIAGE
-  : STAGE_DEFAULTS[stage].find((id) => models.includes(id)) ?? '';
+  entry?: CategoryCase & { playwright?: boolean }): string => {
+  const choice = rule('stage_model', {
+    preferred_class: preferred !== undefined && modelStage(preferred) === stage, preferred_triage: preferred === TRIAGE,
+    offered: models.includes(preferred ?? ''), large: stage === 'large', replay: !!entry?.playwright,
+    root: ROOT_CASE.test(entry?.path ?? ''), archived: !!entry && placement(entry).zone === ARCHIVE,
+    triage: models.includes(TRIAGE), opus: models.includes('claude-opus-5-5'),
+  });
+  return { preferred: preferred ?? '', unavailable: '', triage: TRIAGE,
+    default: STAGE_DEFAULTS[stage].find(id => models.includes(id)) ?? '' }[choice];
+};
 /** The model stage a case runs next: large until large confirms, small after it, Playwright and complete included. */
-export const nextStage = (state: Pick<ScenarioState, 'next'>): Stage => (state.next === 'large' ? 'large' : 'small');
+export const nextStage = (state: Pick<ScenarioState, 'next'>): Stage => rule('launch', {
+  replay: false, staged: true, force_large: false, full: false, needs_large: state.next === 'large',
+}) as Stage;
 
 /** One YAML version from history newest first: the newest run of each stage and the first stage not confirmed. A stage
  * confirms on a strict pass started after the stage before it ended; its newest run of any status replaces an older pass. */
 export function scenarioState(entry: { path: string; hash: string; playwright?: boolean }, runs: readonly Run[]): ScenarioState {
-  const mine = runs.filter((run) => run.casePath === entry.path && run.hash === entry.hash && !run.recording);
-  const large = mine.find((run) => run.engine === undefined && run.stage === 'large');
-  const small = mine.find((run) => run.engine === undefined && run.stage === 'small');
-  const playwright = mine.find((run) => run.engine === 'playwright');
-  const passed = (run: Run | undefined, stage?: Stage): run is Run => run?.status === 'passed' && (stage
-    ? run.model !== undefined && run.actualModel === run.model && modelStage(run.model) === stage &&
-      (run.model !== TRIAGE || acceptedDecision(run.decision))
-    : run.model === undefined && run.stage === undefined && run.verifyDb === true);
+  const latest: Partial<Record<'large' | 'small' | 'replay', Run>> = {};
+  for (const run of runs) {
+    // Skip unrelated rows before marshalling a potentially large history.
+    if (run.casePath !== entry.path) continue;
+    const slot = rule('attempt', { same_case: true, same_hash: run.hash === entry.hash,
+      recording: !!run.recording, replay: run.engine === 'playwright', plain: run.engine === undefined,
+      large: run.stage === 'large', small: run.stage === 'small' });
+    if (slot !== 'ignore') latest[slot] ??= run;
+    if (latest.large && latest.small && latest.replay) break;
+  }
+  const { large, small, replay: playwright } = latest;
+  const passed = (run: Run | undefined, stage?: Stage) => rule('confirmed', {
+    passed: run?.status === 'passed', staged: stage !== undefined, model: run?.model !== undefined,
+    actual: run?.actualModel === run?.model, class_ok: modelStage(run?.model ?? '') === stage,
+    triage: run?.model === TRIAGE, accepted: acceptedDecision(run?.decision),
+    stage: run?.stage !== undefined, verified: run?.verifyDb === true,
+  }) === 'yes';
   const after = (run: Run, before: Run) => Date.parse(run.startedAt ?? '') >= Date.parse(before.endedAt ?? '');
   const next = decideStage({
     largePassed: passed(large, 'large'),
@@ -410,6 +434,29 @@ function database(filename: string) {
   // timeout: a second process waits for the write lock instead of failing with SQLITE_BUSY.
   const db = new DatabaseSync(filename, { timeout: 5000 });
   db.exec(schema);
+  const pure = { deterministic: true };
+  db.function('tp_request_review', pure, status =>
+    Number(rule('request_review', { previous: status !== null, error: status === 'error' }) === 'yes'));
+  db.function('tp_restart', pure, status =>
+    Number(rule('settle', { running: status === 'running', restart: true, cancelled: false, interrupted: false }) === 'interrupt'));
+  db.function('tp_terminal', pure, status => Number(isTerminal(status)));
+  db.function('tp_archive', pure, (terminal, blocked, archived) =>
+    Number(rule('archive', { terminal: !!terminal, blocked: !!blocked, archived: !!archived }) === 'yes'));
+  db.function('tp_reviewable', pure, (terminal, evalCase) =>
+    Number(rule('reviewable', { terminal: !!terminal, eval: !!evalCase }) === 'yes'));
+  db.function('tp_review', pure, (any, pending, confirmed, required, complete) =>
+    rule('review', { any: !!any, pending: !!pending, confirmed: !!confirmed, required: !!required, complete: !!complete }));
+  db.function('tp_retry', pure, (status, run, required, repeated) =>
+    Number(rule('retry', { error: status === 'error', failed_run: run === 'failed', error_run: run === 'error',
+      required: !!required, repeated: !!repeated }) === 'yes'));
+  db.function('tp_claim', pure, (status, assigned, target, running, blocked) =>
+    Number(rule('claim', { queued: status === 'queued', auto: assigned === null, local: target === LOCAL,
+      matches: assigned === target, running: !!running, blocked: !!blocked }) === 'yes'));
+  db.function('tp_cancel', pure, (status, recording, cancelled) =>
+    rule('cancel', { queued: status === 'queued', running: status === 'running',
+      recording: recording !== null, cancelled: cancelled !== null }));
+  db.function('tp_unblock', pure, (blocked, status) =>
+    Number(rule('unblock', { blocked: !!blocked, queued: status === 'queued', running: status === 'running' }) === 'yes'));
   db.function('fold', { deterministic: true }, (value) => String(value ?? '').toLocaleLowerCase('ro'));
   return db;
 }
@@ -468,7 +515,7 @@ export function openStore(filename: string) {
   // A pair gets a new row when it has none yet or its latest one failed; json_each values are deduplicated by the caller.
   const insertReviews = db.prepare(`insert into run_reviews (run_id, model, status, requested_at)
     select ids.value, models.value, 'queued', ? from json_each(?) ids, json_each(?) models
-    where coalesce((select status from run_reviews where run_id = ids.value and model = models.value order by id desc limit 1), 'error') = 'error'`);
+    where tp_request_review((select status from run_reviews where run_id = ids.value and model = models.value order by id desc limit 1))`);
   const claimOldestReview = db.prepare(`update run_reviews set status = 'running'
     where id = (select id from run_reviews where status = 'queued' order by id limit 1) returning *`);
   const finishRunningReview = db.prepare(`update run_reviews set status = ?, body = ?, trace_id = ?, finished_at = ?
@@ -477,9 +524,9 @@ export function openStore(filename: string) {
   // Retry only the first failed attempt of a mandatory reviewer. Keep its original trace.
   const retryRequired = db.prepare(`insert into run_reviews (run_id, model, status, requested_at)
     select r.run_id, r.model, 'queued', ? from run_reviews r join runs on runs.id = r.run_id
-    where r.id = ? and r.status = 'error' and runs.status in ('failed','error')
-    and r.model in (select value from json_each(runs.data, '$.requiredReviewModels'))
-    and not exists (select 1 from run_reviews other where other.run_id = r.run_id and other.model = r.model and other.id <> r.id)`);
+    where r.id = ? and tp_retry(r.status, runs.status,
+      r.model in (select value from json_each(runs.data, '$.requiredReviewModels')),
+      exists (select 1 from run_reviews other where other.run_id = r.run_id and other.model = r.model and other.id <> r.id))`);
   // Newest first by id: one request writes all its rows with the same requested_at.
   const selectReviews = db.prepare(`select * from run_reviews where run_id in (select value from json_each(?)) order by id desc`);
   // Not a transaction: requestReviews and finish call it under their own write lock.
@@ -512,9 +559,10 @@ export function openStore(filename: string) {
   };
   // The reviewers a new browser run freezes: the case's own, else the global ones; an unavailable id refuses the run.
   const frozenReviewers = (path: string, reviews = caseReviews(), global: readonly string[] = autoReviewModels()) => {
-    if (isEval(path)) return undefined;
-    if (isLocalCase(path)) return [];
-    const required = reviews.get(path) ?? global;
+    const source = rule('reviewers', { eval: isEval(path), local: isLocalCase(path), custom: reviews.has(path) });
+    if (source === 'skip') return undefined;
+    if (source === 'local') return [];
+    const required = source === 'custom' ? reviews.get(path)! : global;
     if (!required.every(isReviewModel)) throw new Error('Unavailable reviewer in review settings');
     return required;
   };
@@ -530,31 +578,37 @@ export function openStore(filename: string) {
     if (typeof casePath !== 'string' || !ROOT_CASE.test(casePath)) throw refuse(`path must match ${ROOT_CASE}`);
     if (run.recording !== undefined) throw refuse('a recording has no stage');
     const { next } = scenarioState({ path: casePath, hash, playwright: true }, selectCase.all(casePath).map((row) => toRun(row)!));
-    if (engine === 'playwright') {
-      if (stage !== undefined || model !== undefined || mode !== undefined || chain !== undefined || run.verifyDb !== true) {
-        throw refuse('Playwright takes no stage, no model and no mode and checks the database');
-      }
-      if (next !== 'playwright' && next !== 'complete') throw refuse(`stage ${next} comes before Playwright`);
-      return;
-    }
-    if (engine !== undefined) throw refuse(`unknown engine ${engine}`);
-    if (stage !== 'large' && stage !== 'small') throw refuse(`unknown stage ${stage}`);
-    if (modelStage(model ?? '') !== stage) throw refuse(`stage ${stage} needs a ${stage} model`);
-    if (mode !== undefined && mode !== 'full' && mode !== 'large' && mode !== 'small') throw refuse(`unknown mode ${mode}`);
-    const modeStage = mode === 'small' ? 'small' : 'large';
-    if (mode !== undefined && stage !== modeStage) throw refuse(`mode ${mode} runs stage ${modeStage}`);
-    if (mode === 'full') {
-      if (run.verifyDb !== true) throw refuse('a full run checks the database');
-      if (modelStage(chain?.smallModel ?? '') !== 'small' || typeof chain?.playwright !== 'boolean') {
-        throw refuse('a full run needs chain.smallModel of the small class and chain.playwright true or false');
-      }
-      if (saved !== undefined && modelStage(saved) === 'small' && chain.smallModel !== saved) throw refuse(`case requires model ${saved}`);
-    } else if (chain !== undefined) throw refuse('only a full run has a chain');
+    const gate = rule('engine', {
+      replay: engine === 'playwright', defined: engine !== undefined, stage: stage !== undefined,
+      model: model !== undefined, mode: mode !== undefined, chain: chain !== undefined, db: run.verifyDb === true,
+      ready: next === 'playwright', complete: next === 'complete',
+    });
+    if (gate === 'ok') return;
+    if (gate === 'shape') throw refuse('Playwright takes no stage, no model and no mode and checks the database');
+    if (gate === 'early') throw refuse(`stage ${next} comes before Playwright`);
+    if (gate === 'unknown') throw refuse(`unknown engine ${engine}`);
+    const check = rule('stage_gate', {
+      large: stage === 'large', small: stage === 'small', matches: modelStage(model ?? '') === stage,
+      mode: mode !== undefined, full: mode === 'full', force_large: mode === 'large', force_small: mode === 'small',
+    });
+    if (check === 'stage') throw refuse(`unknown stage ${stage}`);
+    if (check === 'model') throw refuse(`stage ${stage} needs a ${stage} model`);
+    if (check === 'mode') throw refuse(`unknown mode ${mode}`);
+    if (check === 'mismatch') throw refuse(`mode ${mode} runs stage ${mode === 'small' ? 'small' : 'large'}`);
+    const policy = rule('chain_gate', {
+      full: mode === 'full', db: run.verifyDb === true, small: modelStage(chain?.smallModel ?? '') === 'small',
+      replay_flag: typeof chain?.playwright === 'boolean', saved_small: modelStage(saved ?? '') === 'small',
+      same: chain?.smallModel === saved, chain: chain !== undefined,
+    });
+    if (policy === 'db') throw refuse('a full run checks the database');
+    if (policy === 'chain') throw refuse('a full run needs chain.smallModel of the small class and chain.playwright true or false');
+    if (policy === 'saved') throw refuse(`case requires model ${saved}`);
+    if (policy === 'unexpected') throw refuse('only a full run has a chain');
     const needed = nextStage({ next });
-    // Mode large and full repeat stage large on purpose, even after it passed; mode small still waits for it.
-    if (stage !== needed && !(stage === 'large' && mode !== undefined)) throw refuse(`the case needs stage ${needed}`);
-    // The saved model gives way only to a stage of the other class.
-    if (saved !== undefined && modelStage(saved) === stage && model !== saved) throw refuse(`case requires model ${saved}`);
+    const order = rule('order', { needed: stage === needed, large: stage === 'large', explicit: mode !== undefined,
+      saved_class: modelStage(saved ?? '') === stage, same: model === saved });
+    if (order === 'order') throw refuse(`the case needs stage ${needed}`);
+    if (order === 'saved') throw refuse(`case requires model ${saved}`);
   };
   // The one child of a full run that just confirmed its stage by scenarioState's own rules: small after large, Playwright
   // after small when the chain asks for it, nothing after Playwright. finish calls it under its write lock.
@@ -563,8 +617,10 @@ export function openStore(filename: string) {
     if (!chain) return;
     const state = scenarioState({ path: casePath, hash: parent.hash ?? '', playwright: chain.playwright },
       selectCase.all(casePath).map((row) => toRun(row)!));
-    const step = state.next === 'small' && state.large?.id === id ? { stage: 'small' as const, model: chain.smallModel }
-      : state.next === 'playwright' && state.small?.id === id ? { engine: 'playwright' as const } : undefined;
+    const action = rule('continuation', { small: state.next === 'small', parent_large: state.large?.id === id,
+      replay: state.next === 'playwright', parent_small: state.small?.id === id });
+    const step = action === 'small' ? { stage: 'small' as const, model: chain.smallModel }
+      : action === 'replay' ? { engine: 'playwright' as const } : undefined;
     if (!step) return;
     const child: Run = {
       id: createHash('sha256').update(`${id}\ncontinued`).digest('hex').slice(0, 32),
@@ -586,26 +642,28 @@ export function openStore(filename: string) {
     update runs set data = json_set(data, '$.status', 'running', '$.target', :target, '$.startedAt', :now)
     where rowid = (
       select rowid from runs
-      where status = 'queued' and ((target is null and :target <> '${LOCAL}') or target = :target)
-        and not exists (select 1 from runs where target = :target and (status = 'running' or blocked))
+      where status = 'queued' and tp_claim(status, target, :target,
+        exists (select 1 from runs where target = :target and status = 'running'),
+        exists (select 1 from runs where target = :target and blocked))
       order by queued_at, rowid
       limit 1)
     returning data`);
   const finishRunning = db.prepare("update runs set data = :data where id = :id and status = 'running'");
   const interruptRunning = db.prepare(`
     update runs set data = json_set(data, '$.status', 'interrupted', '$.blocked', json('true'), '$.endedAt', ?)
-    where status = 'running'`);
+    where tp_restart(status)`);
   // A live recording has its own page and its own stop. A run stored without a batch is a batch of its own.
-  const inBatch = "coalesce(data ->> 'batchId', id) = :batch and data ->> 'recording' is null";
+  const inBatch = "coalesce(data ->> 'batchId', id) = :batch";
+  const cancellation = "tp_cancel(status, data ->> 'recording', data ->> 'cancelled')";
   const selectActiveBatches = db.prepare(`select coalesce(data ->> 'batchId', id) as batch, min(data ->> 'title') as title,
       min(queued_at) as since, count(*) filter (where status = 'queued') as queued,
       count(*) filter (where status = 'running' and data ->> 'cancelled' is null) as running
     from runs where status in ('queued','running') and data ->> 'recording' is null
     group by batch having queued + running > 0 order by since, batch`);
   const cancelQueued = db.prepare(`update runs set data = json_set(data, '$.status', 'interrupted', '$.endedAt', :now, '$.error', '${CANCELLED}')
-    where status = 'queued' and ${inBatch}`);
+    where ${inBatch} and ${cancellation} = 'interrupt'`);
   const cancelRunning = db.prepare(`update runs set data = json_set(data, '$.cancelled', json('true'))
-    where status = 'running' and data ->> 'cancelled' is null and ${inBatch}`);
+    where ${inBatch} and ${cancellation} = 'abort'`);
   const selectGroups = db.prepare('select case_path, zone, group_name from case_groups');
   const groups = (): Map<string, Placement> =>
     new Map(selectGroups.all().map((row) => [String(row.case_path), { zone: String(row.zone), group: String(row.group_name) }]));
@@ -788,18 +846,22 @@ export function openStore(filename: string) {
         const global = autoReviewModels();
         const globalModel = defaultModel();
         for (const run of runs) {
-          if (run.status !== 'queued') throw new Error(`run ${run.id}: status ${run.status} is not queued`);
-          if (run.continuedFrom !== undefined) throw new Error(`run ${run.id}: continuedFrom is written only by finish`);
-          const required = frozenReviewers(run.casePath, reviews, global);
           const model = isEval(run.casePath) ? undefined : models.get(run.casePath) ?? globalModel;
-          if (isLocalCase(run.casePath)) {
-            if (run.target !== LOCAL || run.engine !== 'playwright' || run.verifyDb !== true || run.model !== undefined ||
-                run.stage !== undefined || run.mode !== undefined || run.chain !== undefined || run.recording !== undefined ||
-                !run.hash || !HASH.test(run.hash)) throw new Error('Invalid local case run');
-          } else if (run.stage !== undefined || run.engine !== undefined || run.mode !== undefined || run.chain !== undefined) checkStage(run, model);
-          else if (model !== undefined && run.model !== model) throw new Error(`run ${run.id}: case requires model ${model}`);
+          const kind = rule('enqueue', { queued: run.status === 'queued', continuation: run.continuedFrom !== undefined,
+            local: isLocalCase(run.casePath), stage: run.stage !== undefined, engine: run.engine !== undefined,
+            mode: run.mode !== undefined, chain: run.chain !== undefined, configured: model !== undefined, matches: run.model === model });
+          if (kind === 'status') throw new Error(`run ${run.id}: status ${run.status} is not queued`);
+          if (kind === 'continuation') throw new Error(`run ${run.id}: continuedFrom is written only by finish`);
+          const required = frozenReviewers(run.casePath, reviews, global);
+          if (kind === 'local') {
+            if (rule('local', { target: run.target === LOCAL, replay: run.engine === 'playwright', db: run.verifyDb === true,
+              model: run.model !== undefined, stage: run.stage !== undefined, mode: run.mode !== undefined,
+              chain: run.chain !== undefined, recording: run.recording !== undefined, hash: HASH.test(run.hash ?? '') }) === 'no') throw new Error('Invalid local case run');
+          } else if (kind === 'staged') checkStage(run, model);
+          else if (kind === 'model') throw new Error(`run ${run.id}: case requires model ${model}`);
           const active = activeOnCase.all(run.casePath, run.id);
-          if (active.length && (run.mode === 'full' || active.some((row) => row.mode === 'full'))) {
+          if (rule('conflict', { active: !!active.length, full: run.mode === 'full',
+            active_full: active.some(row => row.mode === 'full') }) === 'yes') {
             throw new Error(`run ${run.id}: case ${run.casePath} has an active run, and a full run shares its case with none`);
           }
           insertNew.run(JSON.stringify({ ...run, requiredReviewModels: required }));
@@ -809,17 +871,21 @@ export function openStore(filename: string) {
     /** Starts a manual recording of a new case, running on its target without a model; finish ends it like any run. */
     beginRecording(run: Run): void {
       const { id, status, recording, verifyDb, target, startedAt, hash, model, casePath } = run;
-      if (status !== 'running' || recording !== true || verifyDb !== true) {
+      const check = rule('recording', { running: status === 'running', recording: recording === true, db: verifyDb === true,
+        target: typeof target === 'string' && !!target, start: typeof startedAt === 'string' && !Number.isNaN(Date.parse(startedAt)),
+        hash: hash !== undefined, model: model !== undefined, mode: run.mode !== undefined, chain: run.chain !== undefined,
+        continuation: run.continuedFrom !== undefined, path: typeof casePath === 'string' && ROOT_CASE.test(casePath) });
+      if (check === 'status') {
         throw new Error(`recording ${id}: needs status running, recording and verifyDb true`);
       }
-      if (typeof target !== 'string' || !target) throw new Error(`recording ${id}: needs a target`);
-      if (typeof startedAt !== 'string' || Number.isNaN(Date.parse(startedAt))) throw new Error(`recording ${id}: needs startedAt`);
-      if (hash !== undefined || model !== undefined || run.mode !== undefined || run.chain !== undefined || run.continuedFrom !== undefined) {
+      if (check === 'target') throw new Error(`recording ${id}: needs a target`);
+      if (check === 'start') throw new Error(`recording ${id}: needs startedAt`);
+      if (check === 'options') {
         throw new Error(`recording ${id}: takes no hash, no model, no mode and no continuation`);
       }
-      if (typeof casePath !== 'string' || !ROOT_CASE.test(casePath)) throw new Error(`recording ${id}: path must match ${ROOT_CASE}`);
+      if (check === 'path') throw new Error(`recording ${id}: path must match ${ROOT_CASE}`);
       transaction(() => {
-        if (queuedOnTarget.get(target)) throw new Error(`recording ${id}: a queued run waits for target ${target}`);
+        if (queuedOnTarget.get(target!)) throw new Error(`recording ${id}: a queued run waits for target ${target}`);
         // runs_target_busy refuses a target already running or blocked.
         const data = JSON.stringify({ ...run, requiredReviewModels: frozenReviewers(casePath) });
         if (!Number(insertNew.run(data).changes)) throw new Error(`recording ${id}: id already exists`);
@@ -836,13 +902,17 @@ export function openStore(filename: string) {
         const { casePath, model, engine, stage, mode, chain, continuedFrom, batchId, requiredReviewModels: models } = queued;
         // A recording learns its hash only when it writes the YAML.
         const hash = queued.recording ? run.hash : queued.hash;
-        const cancelled = queued.cancelled && run.status === 'interrupted' ? { error: CANCELLED } : {};
+        const cancelled = rule('settle', { running: true, restart: false, cancelled: !!queued.cancelled,
+          interrupted: run.status === 'interrupted' }) === 'cancel' ? { error: CANCELLED } : {};
         const data = JSON.stringify({ ...run, ...cancelled, casePath, model, engine, stage, mode, chain, continuedFrom, batchId, hash, requiredReviewModels: models });
         const changed = Number(finishRunning.run({ id: run.id, data }).changes);
         // Only the update that ends the run queues reviews or a full run's next step, so a repeated finish adds neither.
         // A run queued before reviewers were frozen at enqueue still gets the global ones saved now, as before.
-        if (changed && (run.status === 'failed' || run.status === 'error') && !isEval(queued.casePath)) queueReviews([run.id], models ?? autoReviewModels());
-        if (changed && mode === 'full' && run.status === 'passed' && run.blocked !== true && !queued.cancelled) continueFull(queued);
+        const action = rule('finish', { changed: !!changed, failed: run.status === 'failed', error: run.status === 'error',
+          eval: isEval(queued.casePath), full: mode === 'full', passed: run.status === 'passed',
+          blocked: run.blocked === true, cancelled: !!queued.cancelled });
+        if (action === 'review') queueReviews([run.id], models ?? autoReviewModels());
+        if (action === 'advance') continueFull(queued);
       });
     },
     activeBatches: (): ActiveBatch[] => selectActiveBatches.all().map((row) => ({
@@ -857,7 +927,7 @@ export function openStore(filename: string) {
     // A stale form must not release a later block on the same target.
     unblock(target?: string, runId?: string): void {
       db.prepare(`update runs set data = json_remove(data, '$.blocked')
-        where blocked and status not in ('running', 'queued')
+        where tp_unblock(blocked, status)
           and (:target is null or target = :target) and (:id is null or id = :id)`)
         .run({ target: target ?? null, id: runId ?? null });
     },

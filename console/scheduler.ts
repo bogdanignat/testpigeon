@@ -1,3 +1,4 @@
+import { rule } from '../src/backend.ts';
 import { LOCAL } from './local-cases.ts';
 // Runs the console's queue: one loop per target claims the oldest run it may take and executes it, while another
 // loop imports the runs made by hand with `pnpm test` from midscene_run. Started by main.ts under its scope.
@@ -18,8 +19,8 @@ function failed(run: Run, error: unknown): Run {
   const end = new Date();
   return {
     ...run,
-    status: 'error',
-    blocked: true,
+    status: rule('exception', { aborted: false }),
+    blocked: rule('block', { cleanup_failed: false, survivors: false, crashed: true }) === 'yes',
     endedAt: end.toISOString(),
     durationMs: end.getTime() - Date.parse(run.startedAt ?? run.queuedAt),
     error: redact(error instanceof Error ? error.message : String(error)),

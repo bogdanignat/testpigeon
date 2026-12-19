@@ -1,3 +1,4 @@
+import { rule } from '../src/backend.ts';
 // Midscene summary.json v3 on disk, read into the console's Run. Read-only: every file must sit under root
 // (MIDSCENE_RUN_DIR) and be reached without a symlink. No HTML, no raw output; text goes through redact.
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
@@ -151,7 +152,8 @@ export function readResult(summaryPath: string, root: string): Run {
   ];
   const steps = raw.map(([prefix, step]) => defined({
     name: redact(`${prefix}${step.phase === 'steps' ? '' : `${step.phase} `}${step.node}`),
-    status: skippedDb(step) ? 'skipped' : step.status === 'success' ? 'passed' : step.status,
+    status: { normal: step.status, skipped: 'skipped', passed: 'passed' }[
+      rule('step', { skipped: skippedDb(step), success: step.status === 'success' })],
     durationMs: step.durationMs,
     startedAt: epoch(step.startedAt),
     endedAt: epoch(step.endedAt),
@@ -163,14 +165,11 @@ export function readResult(summaryPath: string, root: string): Run {
     const reason = reasons[i];
     if (reason !== undefined && !OUTCOMES.includes(reason)) warnings.push(`${item.name}: ${reason}`);
   });
-  const status: Status = summary.status === 'success'
-    ? 'passed'
-    : reasons.includes('interrupted')
-      ? 'interrupted'
-      : reasons.some((reason) => reason === 'infrastructure-error' || reason === 'fatal-error') ||
-          !cases.some((item) => item.attempts.at(-1)?.status === 'failed')
-        ? 'error'
-        : 'failed';
+  const status: Status = rule('summary', {
+    success: summary.status === 'success', interrupted: reasons.includes('interrupted'),
+    infrastructure: reasons.includes('infrastructure-error'), fatal: reasons.includes('fatal-error'),
+    failed: cases.some(item => item.attempts.at(-1)?.status === 'failed'),
+  });
 
   const models = [...new Set(summary.metrics?.models?.map((entry) => entry.modelName))];
   if (models.length > 1) warnings.push(`models ${models.join(', ')}`);

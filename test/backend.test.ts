@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { portable } from '../src/portable.ts';
 import { selectBackend } from '../src/backend.ts';
 import { combinations } from '../src/cases.ts';
 import { nextStage, type Facts } from '../src/stage.ts';
@@ -19,10 +20,12 @@ test('Linux x64 probes all inputs before selecting Rattle, then uses it for real
   const engine = selectBackend('auto', 'linux', 'x64', (batch: Facts[]) => {
     calls.push(batch.length);
     return { expected: batch.map(nextStage), observed: batch.map(nextStage) };
-  });
+  }, () => portable);
   assert.equal(engine.name, 'Rattle');
   assert.equal(engine.decide(combinations[63]), 'complete');
-  assert.deepEqual(calls, [64, 1]);
+  assert.deepEqual(calls, [64]);
+  assert.equal(engine.rule('claim', { queued: true, auto: true, local: true, matches: false,
+    running: false, blocked: false }), 'no');
   assert.equal(selectBackend('typescript', 'linux', 'x64', never).name, 'TypeScript');
   assert.throws(() => selectBackend('typo', 'linux', 'x64', never), /TESTPIGEON_ENGINE/);
 });
@@ -39,7 +42,11 @@ test('missing sandbox only permits fallback at startup in auto mode', () => {
   assert.throws(() => selectBackend('auto', 'linux', 'x64', () => ({
     expected: [], observed: null, error: 'invalid output',
   })), /invalid output/);
-  const started = selectBackend('auto', 'linux', 'x64', batch => batch.length === 64
-    ? { expected: batch.map(nextStage), observed: batch.map(nextStage) } : missing());
-  assert.throws(() => started.decide(combinations[0]), /no bwrap/);
+  const good = (batch: Facts[]) => ({ expected: batch.map(nextStage), observed: batch.map(nextStage) });
+  assert.throws(() => selectBackend('auto', 'linux', 'x64', good, () => {
+    throw Error('worker stopped');
+  }), /worker stopped/);
+  assert.throws(() => selectBackend('auto', 'linux', 'x64', good, () => ({
+    ...portable, claim: '1',
+  })), /mismatch for claim/);
 });

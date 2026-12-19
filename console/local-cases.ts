@@ -1,3 +1,4 @@
+import { rule } from '../src/backend.ts';
 import { createHash } from 'node:crypto';
 import { chromium, type Page } from 'playwright';
 import type { CatalogEntry } from './catalog.ts';
@@ -26,8 +27,9 @@ export const localCases = () => Array.from(cases.values(), ({ entry }) => entry)
 
 export async function executeLocalCase(run: Run, signal: AbortSignal): Promise<Run> {
   const item = cases.get(run.casePath);
-  if (!item || item.entry.hash !== run.hash || run.target !== LOCAL || run.engine !== 'playwright' ||
-      run.model !== undefined || run.verifyDb !== true) throw new Error('Invalid or stale local case');
+  if (!item || rule('local', { target: run.target === LOCAL, replay: run.engine === 'playwright', db: run.verifyDb === true,
+    model: run.model !== undefined, stage: run.stage !== undefined, mode: run.mode !== undefined,
+    chain: run.chain !== undefined, recording: run.recording !== undefined, hash: item.entry.hash === run.hash }) === 'no') throw new Error('Invalid or stale local case');
   const steps: NonNullable<Run['steps']> = [];
   let error: string | undefined;
   const stop = AbortSignal.any([signal, AbortSignal.timeout(60000)]);
@@ -54,7 +56,6 @@ export async function executeLocalCase(run: Run, signal: AbortSignal): Promise<R
       page.setDefaultTimeout(10000);
       await item.test.run(page, step);
       stop.throwIfAborted();
-      if (!steps.length || steps.some(s => s.status !== 'passed')) throw new Error('Missing or failed check');
     } finally {
       stop.removeEventListener('abort', close);
       await browser.close();
@@ -63,7 +64,9 @@ export async function executeLocalCase(run: Run, signal: AbortSignal): Promise<R
     error = redact(reason instanceof Error ? reason.message : String(reason)) || 'Local case failed';
   }
   const endedAt = new Date().toISOString();
-  return { ...run, steps, endedAt, durationMs: Date.parse(endedAt) - Date.parse(run.startedAt ?? run.queuedAt),
-    status: signal.aborted ? 'interrupted' : error ? (steps.length ? 'failed' : 'error') : 'passed',
+  const status = rule('local_result', { aborted: signal.aborted, error: !!error,
+    steps: steps.length > 0, bad_step: steps.some(s => s.status !== 'passed') });
+  if (status === 'error' || status === 'failed') error ??= 'Missing or failed check';
+  return { ...run, steps, endedAt, durationMs: Date.parse(endedAt) - Date.parse(run.startedAt ?? run.queuedAt), status,
     ...(error && { error }) };
 }

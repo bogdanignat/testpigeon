@@ -1,3 +1,4 @@
+import { rule } from '../src/backend.ts';
 import { isLocalCase, executeLocalCase, LOCAL } from './local-cases.ts';
 // Runs one claimed case: checks the case file, prepares the target, starts child.ts (or Playwright Test for a run with
 // engine 'playwright') with a strict env and a private MIDSCENE_RUN_DIR, reads the summary, then kills whatever the child
@@ -292,11 +293,12 @@ function playwrightArgv(run: Run, tmp: string): string[] {
 }
 
 // Why a Playwright summary that says success is not one: it passes only on exit 0 with steps, every one passed.
-function playwrightGap(code: number | null, steps: Run['steps'] = []): string | undefined {
-  if (code !== 0) return `playwright exited with ${code} after a passing summary`;
-  if (!steps.length) return 'playwright summary has no steps';
-  const step = steps.find((item) => item.status !== 'passed');
-  if (step) return `playwright step ${step.name} is ${step.status}`;
+function playwrightGap(success: boolean, code: number | null, steps: Run['steps'] = []): string | undefined {
+  const step = steps.find(item => item.status !== 'passed');
+  const issue = rule('replay_result', { success, clean_exit: code === 0, steps: !!steps.length, bad_step: !!step });
+  if (issue === 'exit') return `playwright exited with ${code} after a passing summary`;
+  if (issue === 'empty') return 'playwright summary has no steps';
+  if (issue === 'step' && step) return `playwright step ${step.name} is ${step.status}`;
 }
 
 // A staged Midscene run names its model only through runDir/stage-proof.json and passes only with that proof and exit 0.
@@ -310,17 +312,20 @@ function checkStage(run: Run, result: Run, runDir: string, { code, stderr }: Chi
     decision = proof.decision;
     actualModel(run.casePath, result.model, runDir, proved); // the checks' log may not name another model either
   } catch (error) {
-    if (result.status !== 'passed') return {};
+    if (rule('proof_gap', { passed: result.status === 'passed', proved: false, clean_exit: code === 0 }) === 'none') return {};
     const missing = !lstatSync(join(runDir, 'stage-proof.json'), { throwIfNoEntry: false });
     return { gap: `stage ${run.stage} unproven: ${message(error)}${missing ? `; ${childReason(stderr, code)}` : ''}` };
   }
-  return { actualModel: proved, decision, gap: result.status === 'passed' && code !== 0 ? `stage ${run.stage} child exited with ${code} after a passing summary` : undefined };
+  const gap = rule('proof_gap', { passed: result.status === 'passed', proved: true, clean_exit: code === 0 });
+  return { actualModel: proved, decision, gap: gap === 'exit' ? `stage ${run.stage} child exited with ${code} after a passing summary` : undefined };
 }
 
 export async function execute(run: Run, dir: string, signal: AbortSignal): Promise<Run> {
   const startedAt = run.startedAt ?? new Date().toISOString();
   const warnings: string[] = [];
-  let blocked = false;
+  let cleanupFailed = false;
+  let survivors = false;
+  const blocked = () => rule('block', { cleanup_failed: cleanupFailed, survivors, crashed: false }) === 'yes' || undefined;
   let key = '';
   // Never let the LiteLLM key reach a stored message, even through the child's stderr.
   const scrub = (text: string) => redact(key ? text.replaceAll(key, '[redacted]') : text);
@@ -331,14 +336,17 @@ export async function execute(run: Run, dir: string, signal: AbortSignal): Promi
     const playwright = run.engine === 'playwright';
     const model = run.model ?? '';
     // Playwright Test: no model, no LiteLLM key, database checks on, on the configured test target only.
-    if (playwright && (run.model !== undefined || run.verifyDb !== true || run.target !== site.testUrl))
+    if (playwright && rule('replay_target', { auto: run.model === undefined, test: run.target === site.testUrl,
+      db: run.verifyDb === true }) === 'no')
       throw new Error(`playwright runs need no model, verifyDb true and target ${site.testUrl}`);
     const spec = playwright ? undefined : modelSpec(model);
     // Browser cases: LiteLLM only, even for a Haiku agent-run does not route; Opus 5.5 too at stage large, its calls through
     // agent-run (child.ts). cases/e2e/: also Claude. cases/eval/: Haiku only.
-    const stageClaude = model === STAGE_CLAUDE && run.stage === 'large' && isNativeCase(run.casePath);
-    const triage = model === TRIAGE && run.stage === 'large' && isNativeCase(run.casePath);
-    if (spec && !stageClaude && !triage && ((!isPorted(run.casePath) && spec.baseUrl !== LITELLM) || !eligibleModels(run.casePath, [model]).length))
+    const route = rule('route', { model: !!spec, opus: model === STAGE_CLAUDE, triage: model === TRIAGE,
+      large: run.stage === 'large', native: isNativeCase(run.casePath), ported: isPorted(run.casePath),
+      gateway: spec?.baseUrl === LITELLM, eligible: eligibleModels(run.casePath, [model]).length > 0 });
+    const triage = route === 'triage';
+    if (route === 'refuse')
       throw new Error(`model ${model} may not run ${run.casePath}`);
     checkCase(PACK, run.casePath, run.hash);
     if ((playwright || triage) && !io.playwrightPlan(run.casePath, readFileSync(join(PACK, run.casePath), 'utf8')))
@@ -378,7 +386,7 @@ export async function execute(run: Run, dir: string, signal: AbortSignal): Promi
         try {
           await release(run, dir);
         } catch (error) {
-          blocked = true;
+          cleanupFailed = true;
           warnings.push(`release ${message(error)}`);
         }
       }
@@ -387,32 +395,32 @@ export async function execute(run: Run, dir: string, signal: AbortSignal): Promi
       if (outcome?.clean !== false) rmSync(tmp, { recursive: true, force: true });
     }
     if (!outcome.clean) {
-      blocked = true;
+      survivors = true;
       warnings.push('processes of this run survived SIGKILL');
     }
 
-    const stop = outcome.stopped && {
-      status: outcome.stopped === 'timeout' ? ('error' as const) : ('interrupted' as const),
-      error: outcome.stopped === 'timeout' ? `timed out after ${limitMs / 60_000} min` : 'aborted',
-    };
+    const stopError = outcome.stopped === 'timeout' ? `timed out after ${limitMs / 60_000} min` : 'aborted';
     const results = join(runDir, 'test-results');
     const [name, ...extra] = existsSync(results) ? readdirSync(results) : [];
     // The catch below marks an aborted run interrupted, anything else error.
     if (name === undefined || extra.length)
-      throw new Error(stop ? stop.error : `child exited with ${outcome.code} and ${extra.length ? 'several summaries' : 'no summary'}: ${outcome.stderr}`);
+      throw new Error(outcome.stopped ? stopError : `child exited with ${outcome.code} and ${extra.length ? 'several summaries' : 'no summary'}: ${outcome.stderr}`);
     const result = readResult(join(results, name, 'summary.json'), runDir);
     if (result.casePath !== run.casePath) throw new Error(`summary is for ${result.casePath}`);
     if (playwright && result.model !== undefined) throw new Error(`playwright summary names model ${result.model}`);
-    const gap = playwright && result.status === 'passed' ? playwrightGap(outcome.code, result.steps) : undefined;
+    const gap = playwright ? playwrightGap(result.status === 'passed', outcome.code, result.steps) : undefined;
     const staged = !playwright && run.stage !== undefined ? checkStage(run, result, runDir, outcome) : undefined;
+    const action = rule('verdict', { timeout: outcome.stopped === 'timeout', stopped: !!outcome.stopped,
+      proof: !!staged?.gap, replay: !!gap, rejected: staged?.decision?.opusAccepted === false });
     // Playwright writes no HTML report; its absence is no warning there.
     const all = [...(result.warnings ?? []).filter((warning) => !playwright || warning !== 'report missing'), ...warnings.map(scrub)];
     return {
       ...result,
-      ...(staged?.decision?.opusAccepted === false && { status: 'failed' as const, error: 'Gemini Decision 2 și Opus 5.5 au respins verificarea.' }),
-      ...(gap && { status: 'error' as const, error: gap }),
-      ...(staged?.gap && { status: 'error' as const, error: scrub(staged.gap) }),
-      ...stop,
+      ...(action === 'rejected' && { status: 'failed' as const, error: 'Gemini Decision 2 și Opus 5.5 au respins verificarea.' }),
+      ...(action === 'replay_gap' && { status: 'error' as const, error: gap }),
+      ...(action === 'proof_gap' && { status: 'error' as const, error: scrub(staged!.gap!) }),
+      ...(action === 'timeout' && { status: 'error' as const, error: stopError }),
+      ...(action === 'interrupted' && { status: 'interrupted' as const, error: stopError }),
       id: run.id,
       hash: run.hash,
       parentId: run.parentId,
@@ -426,19 +434,19 @@ export async function execute(run: Run, dir: string, signal: AbortSignal): Promi
       actualModel: playwright ? undefined : staged ? staged.actualModel : actualModel(run.casePath, result.model, runDir, model),
       ...(staged?.decision && { decision: staged.decision }),
       warnings: all.length ? all : undefined,
-      blocked: blocked || undefined,
+      blocked: blocked(),
     };
   } catch (error) {
     const endedAt = new Date().toISOString();
     return {
       ...run,
-      status: signal.aborted ? 'interrupted' : 'error',
+      status: rule('exception', { aborted: signal.aborted }),
       startedAt,
       endedAt,
       durationMs: Date.parse(endedAt) - Date.parse(startedAt),
       error: scrub(message(error)),
       warnings: warnings.length ? warnings.map(scrub) : undefined,
-      blocked: blocked || undefined,
+      blocked: blocked(),
     };
   }
 }

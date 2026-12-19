@@ -2,38 +2,17 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { compare, runWorker } from '../src/rattle.ts';
 import { combinations } from '../src/cases.ts';
-import { stageBackend } from '../src/backend.ts';
+import { evaluate } from '../src/core.ts';
+import { portable } from '../src/portable.ts';
 
-test('the console reuses a decision only for identical facts and under five seconds', () => {
-  let time = 0;
-  let calls = 0;
-  const decide = stageBackend(batch => {
-    calls++;
-    return compare(batch);
-  }, () => time);
-  assert.equal(decide(combinations[0]), 'large');
-  time = 4999;
-  assert.equal(decide({ ...combinations[0] }), 'large');
-  assert.equal(calls, 1);
-  assert.equal(decide(combinations[63]), 'complete');
-  assert.equal(calls, 2);
-  time = 5000;
-  assert.equal(decide(combinations[0]), 'large');
-  assert.equal(calls, 3);
+test('rebuilt worker matches every exported core decision', () => {
+  assert.deepEqual(evaluate(), portable);
 });
 
-test('a failed or contradictory answer cannot advance a case or populate the cache', () => {
-  let calls = 0;
-  const decide = stageBackend(() => {
-    calls++;
-    if (calls === 1) return { expected: ['large'], observed: null, error: 'timeout' };
-    if (calls === 2) return { expected: ['large'], observed: ['complete'] };
-    return { expected: ['large'], observed: ['large'] };
-  });
-  assert.throws(() => decide(combinations[0]), /timeout/);
-  assert.throws(() => decide(combinations[0]), /disagrees/);
-  assert.equal(decide(combinations[0]), 'large');
-  assert.equal(calls, 3);
+test('rule frames reject missing or extra arguments and unknown tags', () => {
+  for (const input of ['A11111\n', 'A1111111\n', 'A11111x\n', 'A111111', '?11\n', '\x0011\n']) {
+    assert.equal(runWorker(input).status, 2, JSON.stringify(input));
+  }
 });
 
 test('Rattle agrees with TypeScript for all 64 inputs', () => {

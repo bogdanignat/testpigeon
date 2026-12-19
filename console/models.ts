@@ -1,3 +1,4 @@
+import { rule } from '../src/backend.ts';
 // The models the console offers and which case may run with which. Browser runs: supported LiteLLM models, listed by the
 // gateway at start, and for cases/e2e/ also the Claude models agent-run routes. Reviews: the Claude and Codex models of
 // ~/.config/agent-run2 (models.yaml route, kept only where runners/<runner>.yaml allows the id). Offline: fixed fixtures.
@@ -107,19 +108,21 @@ const takesOpus = (path: string) => path === 'cases/' || /^cases\/[^/]+\.ya?ml$/
  * except agent-run models, so LiteLLM in production and fixtures such as model-1 in tests; native cases and the settings
  * default also take Opus 5.5 when it is offered on the Claude runner. */
 export function eligibleModels(path: string, models: readonly string[]): string[] {
-  if (isEvalCase(path)) return models.filter((id) => id === HAIKU);
-  if (isE2eCase(path)) return models.filter(isFlowModel);
-  return models.filter((id) => id !== TRIAGE && (!ROUTES.has(id) || (id === OPUS && hasImages(id) && takesOpus(path))));
+  return models.filter(id => rule('eligible', {
+    eval: isEvalCase(path), flow: isE2eCase(path), haiku: id === HAIKU, flow_model: isFlowModel(id),
+    triage: id === TRIAGE, routed: ROUTES.has(id), opus: id === OPUS, images: hasImages(id), native: takesOpus(path),
+  }) === 'yes');
 }
 
 /** The model a case runs with. cases/eval/ always Haiku. Otherwise the case's override or the global default, '' when that
  * one is not eligible here, never replaced; with neither, Haiku for cases/e2e/ ('' when not offered) and Luna or the
  * first eligible non-agent-run model elsewhere. */
 export function executionModel(path: string, models: readonly string[], defaultModel?: string, override?: string): string {
-  if (isEvalCase(path)) return HAIKU;
   const eligible = eligibleModels(path, models);
   const chosen = override ?? defaultModel;
-  if (chosen !== undefined) return eligible.includes(chosen) ? chosen : '';
-  if (isE2eCase(path)) return eligible.includes(HAIKU) ? HAIKU : '';
-  return eligible.includes(LUNA) ? LUNA : eligible.find((id) => !ROUTES.has(id)) ?? '';
+  const source = rule('execution', { eval: isEvalCase(path), chosen: chosen !== undefined,
+    eligible: eligible.includes(chosen ?? ''), flow: isE2eCase(path),
+    haiku: eligible.includes(HAIKU), luna: eligible.includes(LUNA) });
+  return { haiku: HAIKU, chosen: chosen ?? '', unavailable: '', luna: LUNA,
+    first: eligible.find(id => !ROUTES.has(id)) ?? '' }[source];
 }

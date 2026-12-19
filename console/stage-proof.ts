@@ -1,3 +1,4 @@
+import { rule } from '../src/backend.ts';
 // The proof child.ts writes in runDir/stage-proof.json for a staged run: the model that ran and the case hash it ran on.
 // A visual run is Midscene's own model, which the summary names too; an execution run only executes, so its summary names
 // no other model. An agent-visual run is Midscene on claude-opus-5-5 through opusClient, which reports no usage, so the
@@ -22,13 +23,12 @@ const Decision = Schema.Struct({
   opusAccepted: Schema.optional(Schema.Boolean),
 });
 const isDecision = Schema.is(Decision);
-function validDecision(d: unknown): d is typeof Decision.Type {
-  return isDecision(d) && (d.mode === 'viewport') === !!d.digest &&
-    (d.score < GEMINI_THRESHOLD) === !!d.opusTrace && !!d.opusTrace === (d.opusAccepted !== undefined);
+function decision(d: typeof Decision.Type) {
+  return rule('decision', { viewport: d.mode === 'viewport', digest: !!d.digest, low: d.score < GEMINI_THRESHOLD,
+    trace: !!d.opusTrace, answer: d.opusAccepted !== undefined, rejected: d.opusAccepted === false });
 }
 
-/** Recheck stored decisions before a full run can continue or a Playwright export can open. */
-export const acceptedDecision = (d: unknown) => validDecision(d) && d.opusAccepted !== false;
+export const acceptedDecision = (d: unknown) => isDecision(d) && decision(d) === 'accepted';
 
 const StageProof = Schema.Struct({
   model: Schema.String,
@@ -62,20 +62,21 @@ export function readStageProof(runDir: string, expected: { model: string; hash: 
   if (!stat.isFile()) throw new Error('stage-proof.json is not a regular file');
   const proof = Option.getOrUndefined(decode(readFileSync(file, 'utf8')));
   if (!proof) throw new Error('stage-proof.json is malformed');
-  if (proof.model !== expected.model) throw new Error(`stage-proof.json names ${proof.model}, not the requested ${expected.model}`);
-  if (proof.hash !== expected.hash) throw new Error('stage-proof.json is for another case hash');
-  if (proof.model === TRIAGE || proof.kind === 'triage' || proof.decision) {
-    const d = proof.decision;
-    if (proof.model !== TRIAGE || proof.kind !== 'triage' || !validDecision(d) || summaryModel !== undefined)
-      throw new Error('invalid Gemini or Opus proof');
+  const d = proof.decision;
+  const check = rule('evidence', { model: proof.model === expected.model, hash: proof.hash === expected.hash,
+    triage: proof.model === TRIAGE, triage_kind: proof.kind === 'triage', decision: !!d,
+    valid: !!d && decision(d) !== 'invalid', summary: summaryModel !== undefined, same: summaryModel === proof.model,
+    visual: proof.kind === 'visual', agent: proof.kind === 'agent-visual', opus: proof.model === OPUS });
+  if (check === 'model') throw new Error(`stage-proof.json names ${proof.model}, not the requested ${expected.model}`);
+  if (check === 'hash') throw new Error('stage-proof.json is for another case hash');
+  if (check === 'triage') throw new Error('invalid Gemini or Opus proof');
+  if (check === 'visual') throw new Error(`visual run proves ${proof.model} but its summary names ${summaryModel ?? 'no model'}`);
+  if (check === 'mismatch') throw new Error(`${proof.kind} run proves ${proof.model} but its summary names ${summaryModel}`);
+  if (check === 'agent') throw new Error(`agent-visual run proves ${proof.model}, not ${OPUS}`);
+  if (d) {
     const evidence = triageEvidence(runDir);
     if (d.mode !== evidence.mode || d.digest !== evidence.digest) throw new Error('triage: screenshot changed');
   }
-  if (proof.kind === 'visual' && summaryModel !== proof.model)
-    throw new Error(`visual run proves ${proof.model} but its summary names ${summaryModel ?? 'no model'}`);
-  if (proof.kind !== 'visual' && summaryModel !== undefined && summaryModel !== proof.model)
-    throw new Error(`${proof.kind} run proves ${proof.model} but its summary names ${summaryModel}`);
-  if (proof.kind === 'agent-visual' && proof.model !== OPUS) throw new Error(`agent-visual run proves ${proof.model}, not ${OPUS}`);
   if (proof.kind === 'agent-visual' && proof.runLogSha256 !== runLogSha256(runDir))
     throw new Error('haiku.jsonl is not the agent-run log child.ts checked');
   return proof;

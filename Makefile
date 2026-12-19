@@ -3,21 +3,27 @@ REV := 3237c1496bb7566637d2bacf51c67d8c984d4e56
 ANTT ?= $(RATTLE)/rattle/build/cargo/release/antt
 JOBS ?= 12
 
-.PHONY: test compare reference demo
+.PHONY: test compare reference demo export
 test:
 	node --test test/stage.test.ts
 
-compare: build/stage
+compare: build/core
 	node --test test/compare.test.ts
 
-demo: build/stage
+demo: build/core
 	node src/demo.ts
 
-reference: build/stage
+reference: build/core
 	MSQA_OFFLINE=1 node --test test/original.test.ts
 
+export: build/core
+	node rattle/export.mjs
+
+rattle/src/main.rt src/spec.ts &: rattle/generate.mjs rattle/rules.rt rattle/worker.rt
+	node rattle/generate.mjs
+
 # Stage 0 resumes partially built crates. Never reuse its work directory after a source edit.
-build/stage: rattle/src/main.rt rattle/crates Makefile $(ANTT)
+build/core: rattle/src/main.rt rattle/crates Makefile $(ANTT)
 	test "$$(git -C "$(RATTLE)" rev-parse HEAD)" = "$(REV)"
 	git -C "$(RATTLE)" diff --quiet HEAD --
 	mkdir -p build "$(RATTLE)/rattle/build"

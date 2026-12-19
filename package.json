@@ -1,9 +1,9 @@
 {
   "name": "testpigeon",
-  "description": "Local browser test console with Playwright, SQLite and automatic Rattle or TypeScript stage selection.",
+  "description": "Local browser test console with Playwright, SQLite and automatic Rattle or TypeScript decision engine.",
   "license": "MIT",
   "repository": "github:theZenNana/testpigeon",
-  "version": "0.6.0-rc.1",
+  "version": "0.6.0-rc.2",
   "private": true,
   "type": "module",
   "engines": {
@@ -15,7 +15,7 @@
     "start": "node --import tsx console/main.ts",
     "console": "node --import tsx console/main.ts",
     "mcp": "node --import tsx console/mcp.ts",
-    "test": "node --test test/stage.test.ts test/backend.test.ts test/console.test.ts",
+    "test": "node --test test/stage.test.ts test/backend.test.ts test/core.test.ts test/console.test.ts",
     "compare": "make compare",
     "typecheck": "tsc --noEmit",
     "check": "pnpm typecheck && pnpm test",
