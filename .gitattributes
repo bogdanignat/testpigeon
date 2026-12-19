@@ -1,0 +1,3 @@
+# Preserve upstream notices verbatim, including line endings.
+third-party/** -text -whitespace
+native/** binary

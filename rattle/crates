@@ -1,0 +1,8 @@
+core /upstream/rattle/library/core/src/lib.rt
+os /upstream/rattle/library/os/src/lib.rt
+access /upstream/rattle/library/access/src/lib.rt os
+heap /upstream/rattle/library/heap/src/lib.rt os
+global /upstream/rattle/library/global/src/lib.rt
+alloc /upstream/rattle/library/alloc/src/lib.rt global
+std /upstream/rattle/library/std/src/lib.rt os access heap global alloc
+pigeon /app/src/main.rt std

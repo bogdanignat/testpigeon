@@ -1,0 +1,62 @@
+//! One six-flag record per line, in the order documented in README.md.
+use std::io;
+
+#[total]
+fn next_stage(large: bool, small: bool, small_after_large: bool,
+              replay: bool, replay_after_small: bool, needs_replay: bool) -> &'static [u8] {
+    if !large {
+        b"large\n"
+    } else if !small || !small_after_large {
+        b"small\n"
+    } else if needs_replay && (!replay || !replay_after_small) {
+        b"playwright\n"
+    } else {
+        b"complete\n"
+    }
+}
+
+#[unconfined]
+fn emit(mut bytes: &[u8]) -> bool {
+    while bytes.len() > 0 {
+        match io::write(1, bytes) {
+            Ok(0) => return false,
+            Ok(n) => bytes = bytes.split_at(n).1,
+            Err(_) => return false,
+        }
+    }
+    true
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let mut flags = [false; 6];
+    let mut used: usize = 0;
+    let mut buffer = [0u8; 1024];
+    loop {
+        let count = match io::read(0, &mut buffer) {
+            Ok(0) => return if used == 0 { 0 } else { 2 },
+            Ok(n) => n,
+            Err(_) => return 1,
+        };
+        let mut i: usize = 0;
+        while i < count {
+            let byte = buffer[i];
+            if used == 6 {
+                if byte != b'\n' {
+                    return 2;
+                }
+                if !emit(next_stage(flags[0], flags[1], flags[2], flags[3], flags[4], flags[5])) {
+                    return 1;
+                }
+                used = 0;
+            } else {
+                if byte != b'0' && byte != b'1' {
+                    return 2;
+                }
+                flags[used] = byte == b'1';
+                used += 1;
+            }
+            i += 1;
+        }
+    }
+}

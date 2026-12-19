@@ -1,0 +1,43 @@
+{
+  "name": "testpigeon",
+  "description": "Local browser test console with Playwright, SQLite and automatic Rattle or TypeScript stage selection.",
+  "license": "MIT",
+  "repository": "github:theZenNana/testpigeon",
+  "version": "0.6.0-rc.1",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.12.0"
+  },
+  "packageManager": "pnpm@10.29.3",
+  "scripts": {
+    "setup:local": "pnpm install --frozen-lockfile --ignore-scripts && pnpm install:browser && pnpm check",
+    "start": "node --import tsx console/main.ts",
+    "console": "node --import tsx console/main.ts",
+    "mcp": "node --import tsx console/mcp.ts",
+    "test": "node --test test/stage.test.ts test/backend.test.ts test/console.test.ts",
+    "compare": "make compare",
+    "typecheck": "tsc --noEmit",
+    "check": "pnpm typecheck && pnpm test",
+    "install:browser": "playwright install chromium"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "4.0.4",
+    "@midscene/test": "1.20.1",
+    "@midscene/web": "1.20.1",
+    "@types/node": "^24.0.0",
+    "dotenv": "^16.4.5",
+    "effect": "4.0.4",
+    "lucide-static": "1.94.0",
+    "oxlint": "1.85.0",
+    "playwright": "1.62.1",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2",
+    "yaml": "2.9.1"
+  },
+  "pnpm": {
+    "overrides": {
+      "@effect/platform-node-shared": "4.0.4"
+    }
+  }
+}

@@ -1,0 +1,15 @@
+TestPigeon
+Copyright (c) 2026 theZenNana and TestPigeon contributors
+
+The executable native/linux-x64/stage contains TestPigeon code and Rattle
+library code built from anthropics/rattle at revision
+3237c1496bb7566637d2bacf51c67d8c984d4e56.
+
+Rattle
+Copyright 2026 Anthropic PBC
+This product includes software developed at Anthropic PBC.
+
+See third-party/rattle/LICENSE for Apache License 2.0,
+third-party/rattle/NOTICE and third-party/rattle/rattle/NOTICE for upstream
+attributions, and third-party/rattle/rattle/library for library licenses.
+The Rattle toolchain itself is not part of this distribution.
