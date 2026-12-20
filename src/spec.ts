@@ -1,4 +1,4 @@
-// Generated from rattle/rules.rt by rattle/generate.mjs
+// Generated from rattle/rules/ by rattle/generate.mjs
 export const spec = {
   next_stage: {"names":["large","small","ordered","replay","after","required"],"labels":["large","small","playwright","complete"],"tag":"A"},
   attempt: {"names":["same_case","same_hash","recording","replay","plain","large","small"],"labels":["ignore","large","small","replay"],"tag":"B"},
