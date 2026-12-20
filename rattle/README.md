@@ -18,6 +18,15 @@ Prima opțiune corespunde valorii 0, a doua valorii 1 și așa mai departe.
 - [70–75. Lansarea cazurilor](rules/12-lansarea-cazurilor.rt)
 - [76–80. Catalog și setări](rules/13-catalog-si-setari.rt)
 
+## Unde rulează regulile
+
+La `GET /automation?batchId=…`, workerul din [src/worker.rt](src/worker.rt) (cu
+[src/streams.rt](src/streams.rt)) aplică regulile 26, 35–37 și 78 pentru evaluări, verdict și
+blocaje și selectează pagina de eșecuri. Consola citește SQLite și compune răspunsul.
+La instalări fără motor nativ, adaptorul portabil (prin [../src/streams.ts](../src/streams.ts))
+scanează în TypeScript folosind răspunsurile exportate din aceleași reguli.
+Verificări locale: `make compare` (după compilare), `pnpm check`, `make check-pr BASE=main`.
+
 ## Ce verifici într-un PR
 
 Un PR de implementare lasă [regulile](rules/) și [testele de referință](tests/)

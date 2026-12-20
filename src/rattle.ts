@@ -7,7 +7,7 @@ import { encode, nextStage, type Facts, type Stage } from './stage.ts';
 
 const executable = fileURLToPath(new URL('../build/core', import.meta.url));
 export const bundled = fileURLToPath(new URL('../native/linux-x64/core', import.meta.url));
-const digest = '6904bd930b87b3c691cb2d2494df4dd45bd46daa1537c1a694c24c3129ca470b';
+const digest = '6d499bfdc2302354c5631b312d876fc757c447af342b48f21418101e91012cb7';
 
 // The stage0 executable needs no shared libraries. Expose only its file and standard streams.
 const sandbox = (binary: string) => [
@@ -16,7 +16,8 @@ const sandbox = (binary: string) => [
   ];
 
 export function connect() {
-  const memory = new SharedArrayBuffer(100);
+  // 4 bytes for state, then up to 94 decimal fields of 20 digits plus one delimiter each for a full batch page.
+  const memory = new SharedArrayBuffer(2048);
   const state = new Int32Array(memory, 0, 1);
   const bytes = Buffer.from(memory, 4);
   const io = new Worker(new URL('./transport.mjs', import.meta.url), {

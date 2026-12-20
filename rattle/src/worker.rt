@@ -38,6 +38,17 @@ fn main() -> u8 {
     let mut required = false;
     let mut complete = true;
     let mut answers: usize = 0;
+    let mut mandatory: usize = 0;
+    let mut fail = 0u8;
+    let mut offset: usize = 0;
+    let mut failures: usize = 0;
+    let mut unverified: usize = 0;
+    let mut status_counts = [0usize; 6];
+    let mut review_counts = [0usize; 4];
+    let mut page = [0usize; 80];
+    let mut page_len: usize = 0;
+    let mut blocked = false;
+    let mut more = false;
     let mut buffer = [0u8; 1024];
     loop {
         let count = match io::read(0, &mut buffer) {
@@ -93,16 +104,37 @@ fn main() -> u8 {
                             end[slot] = instant(&line, 34);
                         }
                     }
-                } else if mode == 3 {
+                } else if mode == 3 || mode == 5 {
                     if tag == b'}' && used == 1 {
                         let state = review(any, pending, unanimous, required, complete);
-                        if !number(state as usize, b',') || !number(answers, b'\n') { return 1; }
-                        mode = 0;
+                        if mode == 3 {
+                            if !number(state as usize, b',') || !number(answers, b'\n') { return 1; }
+                            mode = 0;
+                        } else {
+                            if fail != 0 {
+                                review_counts[state as usize] += 1;
+                                if fail == 2 && answers != mandatory { unverified += 1; }
+                                if failures >= offset {
+                                    if page_len < 80 {
+                                        page[page_len] = row;
+                                        page[page_len + 1] = fail as usize;
+                                        page[page_len + 2] = state as usize;
+                                        page[page_len + 3] = if fail == 2 { answers } else { 0 };
+                                        page_len += 4;
+                                    } else {
+                                        more = true;
+                                    }
+                                }
+                                failures += 1;
+                            }
+                            mode = 4;
+                        }
                     } else {
                         // One latest record per model, including absent mandatory reviewers.
                         if tag != b':' || used != 8 || !bits(&line, 1, 7, &mut flags) { return 2; }
-                        if flags[0] {
+                        if fail == 2 && flags[0] {
                             required = true;
+                            mandatory += 1;
                             if !flags[1] { complete = false; }
                             if flags[1] && answer(flags[4], flags[5], flags[6]) == 1 { answers += 1; }
                         }
@@ -112,14 +144,79 @@ fn main() -> u8 {
                             if !flags[4] { unanimous = false; }
                         }
                     }
+                } else if mode == 4 {
+                    if tag == b'%' && used == 1 {
+                        let mut k: usize = 0;
+                        while k < 6 {
+                            if !number(status_counts[k], b',') { return 1; }
+                            k += 1;
+                        }
+                        k = 0;
+                        while k < 4 {
+                            if !number(review_counts[k], b',') { return 1; }
+                            k += 1;
+                        }
+                        let verdict = batch(status_counts[0] > 0, status_counts[1] > 0,
+                                            review_counts[1] > 0, unverified > 0);
+                        if !number(unverified, b',') ||
+                           !number(if blocked { 1 } else { 0 }, b',') ||
+                           !number(verdict as usize, b',') ||
+                           !number(if more { 1 } else { 0 }, if page_len == 0 { b'\n' } else { b',' }) { return 1; }
+                        k = 0;
+                        while k < page_len {
+                            if !number(page[k], if k + 1 == page_len { b'\n' } else { b',' }) { return 1; }
+                            k += 1;
+                        }
+                        mode = 0;
+                    } else {
+                        if tag != b':' || used != 5 || line[1] < b'0' || line[1] > b'5' ||
+                           !bits(&line, 2, 3, &mut flags) { return 2; }
+                        let status = (line[1] - b'0') as usize;
+                        row += 1;
+                        status_counts[status] += 1;
+                        if batch_blocked(flags[0], status == 0, flags[1]) == 1 { blocked = true; }
+                        fail = failure(status == 3, status == 4, status == 5, flags[2]);
+                        mode = 5;
+                        any = false;
+                        pending = false;
+                        unanimous = true;
+                        required = false;
+                        complete = true;
+                        answers = 0;
+                        mandatory = 0;
+                    }
                 } else if tag == b'{' && used == 1 {
                     mode = 3;
+                    fail = 2;
                     any = false;
                     pending = false;
                     unanimous = true;
                     required = false;
                     complete = true;
                     answers = 0;
+                    mandatory = 0;
+                } else if tag == b']' {
+                    if used != 18 { return 2; }
+                    let mut off: usize = 0;
+                    let mut k: usize = 1;
+                    while k < 18 {
+                        let c = line[k];
+                        if c < b'0' || c > b'9' { return 2; }
+                        off = off * 10 + (c - b'0') as usize;
+                        k += 1;
+                    }
+                    if off > 9007199254740991 { return 2; }
+                    mode = 4;
+                    row = 0;
+                    offset = off;
+                    failures = 0;
+                    unverified = 0;
+                    status_counts = [0usize; 6];
+                    review_counts = [0usize; 4];
+                    page = [0usize; 80];
+                    page_len = 0;
+                    blocked = false;
+                    more = false;
                 } else if tag == b'[' && used == 1 {
                     mode = 1;
                     row = 0;
