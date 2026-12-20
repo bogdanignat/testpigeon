@@ -1,0 +1,56 @@
+// 17. Rularea completă nu poate împărți același caz cu altă rulare activă.
+// no yes
+#[total]
+fn conflict(active: bool, full: bool, active_full: bool) -> u8 {
+    if active && (full || active_full) { 1 } else { 0 }
+}
+
+// 18. Preia din coadă doar o țintă liberă. Selecția automată exclude cazurile locale.
+// no yes
+#[total]
+fn claim(queued: bool, auto: bool, local: bool, matches: bool, running: bool, blocked: bool) -> u8 {
+    if queued && !running && !blocked && (matches || (auto && !local)) { 1 } else { 0 }
+}
+
+// 19. În coadă întrerupe imediat. În execuție cere oprirea o singură dată. Ignoră înregistrările.
+// ignore interrupt abort
+#[total]
+fn cancel(queued: bool, running: bool, recording: bool, cancelled: bool) -> u8 {
+    if recording { 0 } else if queued { 1 } else if running && !cancelled { 2 } else { 0 }
+}
+
+// 20. Succesul, eșecul, eroarea și întreruperea încheie rularea.
+// no yes
+#[total]
+fn terminal(passed: bool, failed: bool, error: bool, interrupted: bool) -> u8 {
+    if passed || failed || error || interrupted { 1 } else { 0 }
+}
+
+// 21. Arhivează doar o rulare terminată, deblocată și încă nearhivată.
+// no yes
+#[total]
+fn archive(terminal: bool, blocked: bool, archived: bool) -> u8 {
+    if terminal && !blocked && !archived { 1 } else { 0 }
+}
+
+// 22. Ridică blocajul doar dacă nimic nu așteaptă și nimic nu rulează pe țintă.
+// no yes
+#[total]
+fn unblock(blocked: bool, queued: bool, running: bool) -> u8 {
+    if blocked && !queued && !running { 1 } else { 0 }
+}
+
+// 23. La eșec cere analiză, exceptând evaluările. După succes continuă doar lanțul activ.
+// stop review advance
+#[total]
+fn finish(changed: bool, failed: bool, error: bool, eval: bool, full: bool, passed: bool, blocked: bool, cancelled: bool) -> u8 {
+    if !changed { 0 } else if (failed || error) && !eval { 1 }
+    else if full && passed && !blocked && !cancelled { 2 } else { 0 }
+}
+
+// 24. După etapa mare poate urma cea mică. După cea mică poate urma Playwright.
+// stop small replay
+#[total]
+fn continuation(small: bool, parent_large: bool, replay: bool, parent_small: bool) -> u8 {
+    if small && parent_large { 1 } else if replay && parent_small { 2 } else { 0 }
+}

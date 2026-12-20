@@ -1,0 +1,40 @@
+// 6. Alege categoria mare sau mică. Dacă ambele se potrivesc, câștigă cea mare.
+// none large small
+#[total]
+fn model_class(large: bool, small: bool) -> u8 {
+    if large { 1 } else if small { 2 } else { 0 }
+}
+
+// 7. Folosește preferința potrivită etapei. O preferință indisponibilă oprește alegerea.
+// default preferred unavailable triage
+#[total]
+fn stage_model(preferred_class: bool, preferred_triage: bool, offered: bool, large: bool, replay: bool,
+               root: bool, archived: bool, triage: bool, opus: bool) -> u8 {
+    if preferred_class && !preferred_triage { if offered { 1 } else { 2 } }
+    else if large && replay && root && !archived && triage && opus { 3 } else { 0 }
+}
+
+// 8. Evaluările cer Haiku. Pentru celelalte rulări verifică fluxul și suportul pentru imagini.
+// no yes
+#[total]
+fn eligible(eval: bool, flow: bool, haiku: bool, flow_model: bool, triage: bool, routed: bool,
+            opus: bool, images: bool, native: bool) -> u8 {
+    if eval { if haiku { 1 } else { 0 } }
+    else if flow { if flow_model { 1 } else { 0 } }
+    else if !triage && (!routed || (opus && images && native)) { 1 } else { 0 }
+}
+
+// 9. La evaluare alege Haiku. Altfel respectă modelul ales dacă este eligibil.
+// haiku chosen unavailable luna first
+#[total]
+fn execution(eval: bool, chosen: bool, eligible: bool, flow: bool, haiku: bool, luna: bool) -> u8 {
+    if eval { 0 } else if chosen { if eligible { 1 } else { 2 } }
+    else if flow { if haiku { 0 } else { 2 } } else if luna { 3 } else { 4 }
+}
+
+// 10. La reluare nu porni un model. O rulare completă începe cu etapa mare.
+// none large small
+#[total]
+fn launch(replay: bool, staged: bool, force_large: bool, full: bool, needs_large: bool) -> u8 {
+    if replay || !staged { 0 } else if force_large || full || needs_large { 1 } else { 2 }
+}

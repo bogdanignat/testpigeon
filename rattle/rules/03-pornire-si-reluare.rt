@@ -1,0 +1,49 @@
+// 11. Reluarea cere un caz determinist, activ, nearhivat și pregătit pentru Playwright.
+// ok visual missing useless archived early
+#[total]
+fn replay_gate(visual: bool, deterministic: bool, useless: bool, archived: bool, ready: bool, complete: bool) -> u8 {
+    if visual { 1 } else if !deterministic { 2 } else if useless { 3 } else if archived { 4 }
+    else if ready || complete { 0 } else { 5 }
+}
+
+// 12. Playwright cere verificarea bazei de date și o etapă pregătită, fără model atașat.
+// ok shape early unknown staged
+#[total]
+fn engine(replay: bool, defined: bool, stage: bool, model: bool, mode: bool, chain: bool, db: bool,
+          ready: bool, complete: bool) -> u8 {
+    if replay {
+        if stage || model || mode || chain || !db { 1 } else if ready || complete { 0 } else { 2 }
+    } else if defined { 3 } else { 4 }
+}
+
+// 13. Verifică dacă modelul și modul de rulare corespund etapei cerute.
+// ok stage model mode mismatch
+#[total]
+fn stage_gate(large: bool, small: bool, matches: bool, mode: bool, full: bool, force_large: bool, force_small: bool) -> u8 {
+    if !large && !small { 1 } else if !matches { 2 }
+    else if mode && !full && !force_large && !force_small { 3 }
+    else if mode && small != force_small { 4 } else { 0 }
+}
+
+// 14. Rularea completă cere verificarea bazei și un plan salvat cu același model mic.
+// ok db chain saved unexpected
+#[total]
+fn chain_gate(full: bool, db: bool, small: bool, replay_flag: bool, saved_small: bool, same: bool, chain: bool) -> u8 {
+    if full {
+        if !db { 1 } else if !small || !replay_flag { 2 } else if saved_small && !same { 3 } else { 0 }
+    } else if chain { 4 } else { 0 }
+}
+
+// 15. Dacă etapa mare e încă necesară, refuză etapa mică și verifică alegerea salvată.
+// ok order saved
+#[total]
+fn order(needed: bool, large: bool, explicit: bool, saved_class: bool, same: bool) -> u8 {
+    if !needed && !(large && explicit) { 1 } else if saved_class && !same { 2 } else { 0 }
+}
+
+// 16. Un caz local folosește Playwright și verificarea bazei, fără model sau înregistrare.
+// no yes
+#[total]
+fn local(target: bool, replay: bool, db: bool, model: bool, stage: bool, mode: bool, chain: bool, recording: bool, hash: bool) -> u8 {
+    if target && replay && db && !model && !stage && !mode && !chain && !recording && hash { 1 } else { 0 }
+}

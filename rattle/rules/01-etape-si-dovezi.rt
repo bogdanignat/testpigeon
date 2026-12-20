@@ -1,0 +1,47 @@
+// The order of arguments defines the bits on the wire, most significant first.
+// Each result is the zero-based index of a label on the preceding line.
+
+// 1. Confirmă întâi modelul mare, apoi cel mic. La final rulează Playwright dacă e cerut.
+// large small playwright complete
+#[total]
+fn next_stage(large: bool, small: bool, ordered: bool, replay: bool, after: bool, required: bool) -> u8 {
+    if !large { 0 } else if !small || !ordered { 1 }
+    else if required && (!replay || !after) { 2 } else { 3 }
+}
+
+// 2. Ignoră înregistrările și alte versiuni ale cazului. Identifică etapa încercării.
+// ignore large small replay
+#[total]
+fn attempt(same_case: bool, same_hash: bool, recording: bool, replay: bool, plain: bool, large: bool, small: bool) -> u8 {
+    if !same_case || !same_hash || recording { 0 }
+    else if replay { 3 } else if plain && large { 1 } else if plain && small { 2 } else { 0 }
+}
+
+// 3. Un succes contează doar dacă modelul corespunde sau reluarea a verificat baza de date.
+// no yes
+#[total]
+fn confirmed(passed: bool, staged: bool, model: bool, actual: bool, class_ok: bool, triage: bool,
+             accepted: bool, stage: bool, verified: bool) -> u8 {
+    if !passed { 0 } else if staged {
+        if model && actual && class_ok && (!triage || accepted) { 1 } else { 0 }
+    } else if !model && !stage && verified { 1 } else { 0 }
+}
+
+// 4. Un scor mic cere răspunsul Opus și urma evaluării. O captură cere și amprenta ei.
+// invalid rejected accepted
+#[total]
+fn decision(viewport: bool, digest: bool, low: bool, trace: bool, answer: bool, rejected: bool) -> u8 {
+    if viewport != digest || low != trace || trace != answer { 0 }
+    else if rejected { 1 } else { 2 }
+}
+
+// 5. Verifică modelul, versiunea și dovada vizuală. Raportează prima nepotrivire.
+// ok model hash triage visual mismatch agent
+#[total]
+fn evidence(model: bool, hash: bool, triage: bool, triage_kind: bool, decision: bool, valid: bool,
+            summary: bool, same: bool, visual: bool, agent: bool, opus: bool) -> u8 {
+    if !model { 1 } else if !hash { 2 }
+    else if (triage || triage_kind || decision) && (!triage || !triage_kind || !valid || summary) { 3 }
+    else if visual && !same { 4 } else if summary && !same { 5 }
+    else if agent && !opus { 6 } else { 0 }
+}

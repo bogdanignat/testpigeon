@@ -1,0 +1,36 @@
+// 76. Ascunde evaluările și cazurile invalide sau ascunse. Arată arhiva doar la cerere.
+// hide local plain staged
+#[total]
+fn catalog_case(valid: bool, eval: bool, hidden: bool, archived: bool, include_archive: bool,
+                local: bool, staged: bool) -> u8 {
+    if !valid || eval || hidden || (archived && !include_archive) { 0 }
+    else if local { 1 } else if staged { 3 } else { 2 }
+}
+
+// 77. Alege ținta de test, apoi pe cea locală. În rest nu selecta nicio țintă.
+// none test local
+#[total]
+fn automation_target(test: bool, local: bool) -> u8 {
+    if test { 1 } else if local { 2 } else { 0 }
+}
+
+// 78. Lotul e blocat dacă ținta e blocată sau o rulare așteaptă o țintă indisponibilă.
+// no yes
+#[total]
+fn batch_blocked(blocked: bool, queued: bool, unavailable: bool) -> u8 {
+    if blocked || (queued && unavailable) { 1 } else { 0 }
+}
+
+// 79. Pentru o corecție verifică pe rând calea, amprenta, autorul și textul.
+// ok path hash author body
+#[total]
+fn correction(path: bool, hash: bool, author: bool, body: bool) -> u8 {
+    if !path { 1 } else if !hash { 2 } else if !author { 3 } else if !body { 4 } else { 0 }
+}
+
+// 80. Înainte de salvare verifică lista de cazuri, modelul și evaluatorii propuși.
+// ok paths model reviews
+#[total]
+fn policy(paths: bool, model: bool, reviews: bool) -> u8 {
+    if !paths { 1 } else if !model { 2 } else if !reviews { 3 } else { 0 }
+}
