@@ -1,4 +1,4 @@
-import { rule } from '../src/backend.ts';
+import { backend, rule } from '../src/backend.ts';
 import { isLocalCase, LOCAL } from './local-cases.ts';
 // Read side for the local MCP adapter. Launches and corrections go through the ordinary POST /runs and /cases/correction forms.
 import { createHmac } from 'node:crypto';
@@ -9,7 +9,7 @@ import type { ConsoleState } from './http.ts';
 import { executionModel } from './models.ts';
 import { cleanEvidence } from './review-evidence.ts';
 import {
-  isEval, latestReviews, nextStage, requiredAnswers, reviewState, scenarioState, stageModel, type ReviewState, type Run, type Status,
+  isEval, latestReviews, nextStage, scenarioState, stageModel, type Run,
 } from './store.ts';
 import { TEST_URL } from './views.ts';
 
@@ -93,42 +93,39 @@ function status(state: State, batchId: string, offset: number) {
   const runsUrl = consoleOrigin(state.port) + '/runs';
   const runs = state.store.batch(batchId).filter(run => !isEval(run.casePath));
   if (!runs.length) return Response.empty({ status: 404 });
-  const counts: Record<Status, number> = { queued: 0, running: 0, passed: 0, failed: 0, error: 0, interrupted: 0 };
-  const reviews: Record<ReviewState, number> = { none: 0, pending: 0, attention: 0, validated: 0 };
   const results = state.store.reviews(runs.map(run => run.id));
-  const failures = [];
-  let failureCount = 0;
-  let unverified = 0;
-  for (const run of runs) {
-    counts[run.status]++;
-    const failure = rule('failure', { failed: run.status === 'failed', error: run.status === 'error',
-      interrupted: run.status === 'interrupted', reviewers: !!run.requiredReviewModels?.length });
-    if (failure === 'ignore') continue;
-    const opinions = results.get(run.id) ?? [];
-    const required = failure === 'required' ? run.requiredReviewModels : undefined;
-    const review = reviewState(opinions, required);
-    reviews[review]++;
-    const answers = required && requiredAnswers(required, opinions);
-    if (required && answers !== required.length) unverified++;
-    if (failureCount++ < offset || failures.length === 20) continue;
+  const unavailable = new Map<string, boolean>();
+  const isUnavailable = (target: string) => {
+    if (!unavailable.has(target)) unavailable.set(target, state.store.isBlocked(target));
+    return unavailable.get(target)!;
+  };
+  const rows = runs.map(run => ({
+    status: run.status,
+    blocked: !!run.blocked,
+    unavailable: run.status === 'queued' && isUnavailable(run.target || TEST_URL),
+    mandatory: run.requiredReviewModels ?? [],
+    latest: latestReviews(results.get(run.id) ?? []),
+  }));
+  const { counts, reviews, unverified, blocked, verdict, more, page } = backend().summarize(rows, offset);
+  const failures = page.map(({ index, required, review, answers }) => {
+    const run = runs[index];
     const step = run.steps?.find(s => s.status === 'failed' || s.status === 'error');
-    failures.push({
+    return {
       casePath: run.casePath, status: run.status, model: run.model, review, step: step && cleanEvidence(step.name).slice(0, 100),
       reason: cleanEvidence(step?.error || run.error || '').split('\n').slice(0, 2).join(' ').slice(0, 240),
-      requiredReviewModels: required, answers,
-      opinions: [...latestReviews(opinions).values()]
+      requiredReviewModels: required ? run.requiredReviewModels : undefined,
+      answers: required ? answers : undefined,
+      opinions: [...rows[index].latest.values()]
         .map(r => ({ model: r.model, status: r.status, summary: r.body && cleanEvidence(r.body).slice(0, 300) })),
       url: runsUrl + '/' + encodeURIComponent(run.id),
-    });
-  }
-  const batch = rule('batch', { queued: !!counts.queued, running: !!counts.running, pending: !!reviews.pending, missing: unverified > 0 });
-  const done = batch !== 'wait';
+    };
+  });
+  const done = verdict !== 'wait';
   return Response.jsonUnsafe({
-    batchId, count: runs.length, counts, reviews, done, stoppedUnverified: batch === 'unverified', unverified, ...saved(runs), ...stages(state, runs),
-    blocked: runs.some(run => rule('batch_blocked', { blocked: !!run.blocked, queued: run.status === 'queued',
-      unavailable: run.status === 'queued' && state.store.isBlocked(run.target || TEST_URL) }) === 'yes'),
+    batchId, count: runs.length, counts, reviews, done, stoppedUnverified: verdict === 'unverified', unverified, ...saved(runs), ...stages(state, runs),
+    blocked,
     pollAfterSeconds: done ? null : 30, failures,
-    nextOffset: offset + 20 < failureCount ? offset + 20 : null,
+    nextOffset: more ? offset + 20 : null,
     url: runsUrl + '?q=' + batchId, firstRun: runsUrl + '/' + encodeURIComponent(runs[0].id),
   });
 }

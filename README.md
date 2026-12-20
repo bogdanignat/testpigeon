@@ -35,13 +35,19 @@ scenario version and determines which stage can run. It directs each run
 and review, including recovery if a save fails. It also checks model choices,
 evidence, cancellations, review results and archive eligibility.
 
-The [rules](rattle/rules.rt) define actions and verdicts. The
-[worker](rattle/worker.rt) processes queue, history and review requests
-with [stream helpers](rattle/streams.rt). TypeScript handles the UI, HTTP,
+The [80 rules by topic](rattle/README.md) define actions and verdicts.
+Their [reference tests](rattle/tests/) live separately. The
+[worker](rattle/src/worker.rt) processes queue, history, review and batch status
+requests with [stream helpers](rattle/src/streams.rt). TypeScript handles the UI, HTTP,
 MCP, input parsing, browser and model calls, filesystem access, timers and
 SQL. It supplies facts and performs the actions the worker requests. SQLite
 holds the transaction lock across selection and the guarded update. Each
 pack supplies its tests and environment-specific restrictions.
+
+For `GET /automation?batchId=…`, Rattle computes in one scan status counts,
+reviews, missing/unverified count, blocked flag, verdict and a page of up to 20
+failures after `offset`. TypeScript reads SQLite, picks each model's latest
+review, sends anonymous facts, builds metadata and JSON, and cleans evidence.
 
 - `TESTPIGEON_ENGINE=auto` is the default. Linux x86-64 tries the bundled
   Rattle executable. It needs Bubblewrap (`bwrap`) and permission to create
@@ -54,14 +60,15 @@ pack supplies its tests and environment-specific restrictions.
 
 At startup the console verifies the executable's SHA-256 digest and checks
 64 stage combinations against an independent TypeScript reference. It then
-opens the persistent worker and tests all three scans. A Node worker thread
+opens the persistent worker and probes the queue, history and review scans
+(batch status is covered by `test/batch-status.test.ts`). A Node worker thread
 handles the pipes so synchronous SQLite callbacks can consult Rattle. Each
 request has a five-second timeout. The host caches repeated pure predicates.
 It sends queue scans and state transitions to Rattle each time.
 
-The portable engine implements the scans in TypeScript and uses exported
-Rattle answers for individual rules. `make compare` checks all 14,460 input
-combinations across 80 rules and compares the scans. An invalid reply or a
+The portable engine implements these scans (including batch status) in
+TypeScript and uses exported Rattle answers for individual rules. `make compare`
+checks all 14,460 input combinations across 80 rules and compares the scans. An invalid reply or a
 stopped worker fails the operation. The console never switches engines
 during a run.
 
@@ -92,6 +99,12 @@ opens only loopback pages. `pnpm mcp` runs the stdio adapter.
 The bundled `native/linux-x64/core` is ready to run. The commands below are
 for developers rebuilding it. After editing the rules, streams or worker under `rattle/`, run
 `make export` to generate the dispatcher, bindings and portable answers.
+Only the build directory contains the combined source (`build/rattle/main.rt`).
+The sorted filenames in `rattle/rules/` preserve the protocol order.
+Keep rules and reference tests unchanged in implementation PRs.
+Run `make check-pr BASE=main` for implementation changes or
+`make check-rules BASE=main` for an approved rule change. Replace `main`
+with the PR's target branch. Both checks include local edits.
 Review the changes, install `build/core` as `native/linux-x64/core` and update
 the SHA-256 digest in `src/rattle.ts`. Run `make compare` and `pnpm check`. The upstream license and notices are under
 `third-party/rattle`. The console is based on Midscene QA v0.5.3.

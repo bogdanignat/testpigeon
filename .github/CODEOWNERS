@@ -1,0 +1,16 @@
+# Configurare GitHub și build
+/.github/ @theZenNana
+/Makefile @theZenNana
+
+# Reguli, teste și scripturi rattle
+/rattle/rules/ @theZenNana
+/rattle/tests/ @theZenNana
+/rattle/generate.mjs @theZenNana
+/rattle/export.mjs @theZenNana
+
+# Specificație și strat portabil
+/src/spec.ts @theZenNana
+/src/portable.ts @theZenNana
+
+# Componentă nativă Linux x64
+/native/linux-x64/core @theZenNana

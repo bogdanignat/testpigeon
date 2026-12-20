@@ -5,25 +5,43 @@ JOBS ?= 12
 
 .PHONY: test compare reference demo export
 test:
-	node --test test/stage.test.ts
+	node --test rattle/tests/stage.test.ts
+
+# Inspect the PR and local edits separately, so a local undo cannot hide a commit.
+.PHONY: check-pr check-rules
+check-pr check-rules:
+	@set -eu; \
+	case "$${BASE:-}" in ''|-*) echo "Supply BASE=<target branch>" >&2; exit 1 ;; esac; \
+	base=$$(git merge-base HEAD "$$BASE"); \
+	if test "$@" = check-pr; then \
+	  set -- rattle/rules rattle/tests; \
+	else \
+	  set -- . ':!rattle/rules' ':!rattle/tests' ':!*.md' ':!src/spec.ts' ':!src/portable.ts' ':!native/linux-x64/core'; \
+	fi; \
+	git diff --exit-code --name-only --no-renames "$$base" HEAD -- "$$@"; \
+	git diff --exit-code --name-only --no-renames --cached HEAD -- "$$@"; \
+	git diff --exit-code --name-only --no-renames HEAD -- "$$@"; \
+	extra=$$(git ls-files --others --exclude-standard -- "$$@"); \
+	if test -n "$$extra"; then echo "$$extra" >&2; exit 1; fi; \
+	echo "$@ against $$BASE passed"
 
 compare: build/core
-	node --test test/compare.test.ts
+	node --test rattle/tests/compare.test.ts
 
 demo: build/core
 	node src/demo.ts
 
 reference: build/core
-	MSQA_OFFLINE=1 node --test test/original.test.ts
+	MSQA_OFFLINE=1 node --test rattle/tests/original.test.ts
 
 export: build/core
 	node rattle/export.mjs
 
-rattle/src/main.rt src/spec.ts &: rattle/generate.mjs rattle/rules.rt rattle/streams.rt rattle/worker.rt
+build/rattle/main.rt src/spec.ts &: rattle/generate.mjs rattle/rules $(wildcard rattle/rules/*.rt) rattle/src/streams.rt rattle/src/worker.rt
 	node rattle/generate.mjs
 
 # Stage 0 resumes partially built crates. Never reuse its work directory after a source edit.
-build/core: rattle/src/main.rt rattle/crates Makefile $(ANTT)
+build/core: build/rattle/main.rt rattle/crates Makefile $(ANTT)
 	test "$$(git -C "$(RATTLE)" rev-parse HEAD)" = "$(REV)"
 	git -C "$(RATTLE)" diff --quiet HEAD --
 	mkdir -p build "$(RATTLE)/rattle/build"
@@ -33,7 +51,8 @@ build/core: rattle/src/main.rt rattle/crates Makefile $(ANTT)
 	  --dev /dev --proc /proc --tmpfs /tmp --setenv HOME /tmp --setenv PATH /usr/bin:/bin \
 	  --ro-bind "$(RATTLE)" /upstream --bind "$(RATTLE)/rattle/build" /upstream/rattle/build \
 	  --ro-bind "$(ANTT)" /antt --setenv ANTT /antt --setenv ANTT_CACHE_DIR /upstream/rattle/build/antt-cache \
-	  --ro-bind "$(CURDIR)/rattle" /app --bind "$$work" /work --setenv WORK /work \
+	  --ro-bind "$(CURDIR)/rattle/crates" /app/crates --ro-bind "$(CURDIR)/build/rattle" /app/src \
+	  --bind "$$work" /work --setenv WORK /work \
 	  --setenv JOBS "$(JOBS)" --chdir /upstream/rattle \
 	  reference/stage0/stage0.sh --unproved /app/crates /work/stage && \
 	! grep -Eq '^skipped [0-9]+ pigeon::' "$$work/skipped" && \
