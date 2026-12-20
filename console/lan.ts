@@ -7,6 +7,7 @@ import { once } from 'node:events';
 import { createServer, request, type IncomingMessage, type OutgoingHttpHeaders, type Server, type ServerResponse } from 'node:http';
 import { pipeline } from 'node:stream';
 import * as Effect from 'effect/Effect';
+import { rule } from '../src/backend.ts';
 
 /** The shared instance createAccess() of access.ts returns. */
 export interface Access {
@@ -83,25 +84,32 @@ const forward = (req: IncomingMessage, res: ServerResponse, ip: string, port: nu
 };
 
 export const localGateway = (access: Access) => (req: IncomingMessage, res: ServerResponse) => {
-  if (req.headers.host !== LOCAL_HOST || !sameOrigin(req, `http://${LOCAL_HOST}`, false)) return refuse(res, 403, 'Refuzat: Host sau Origin străin');
-  if (!/^\/connect(\?|$)/.test(req.url ?? '')) return refuse(res, 404, 'Inexistent');
-  if (req.method !== 'GET' && req.method !== 'POST') return refuse(res, 405, 'Metodă refuzată');
+  const action = rule('api_lan_local', { host_ok: req.headers.host === LOCAL_HOST, origin_ok: sameOrigin(req, `http://${LOCAL_HOST}`, false),
+    is_connect: /^\/connect(\?|$)/.test(req.url ?? ''), is_get: req.method === 'GET', is_post: req.method === 'POST' });
+  if (action === 'bad_origin') return refuse(res, 403, 'Refuzat: Host sau Origin străin');
+  if (action === 'not_found') return refuse(res, 404, 'Inexistent');
+  if (action === 'bad_method') return refuse(res, 405, 'Metodă refuzată');
   access.local(req, res);
 };
 
 export const lanGateway = (access: Access, port: number) => (req: IncomingMessage, res: ServerResponse) => {
   const host = req.headers.host;
-  if (req.headers['x-forwarded-proto'] !== 'https' || (host !== CONSOLE_HOST && host !== REPORT_HOST)) return refuse(res, 403, 'Refuzat: Host străin');
-  if (!localPath(req.url)) return refuse(res, 400, 'Cale refuzată');
-  if (!sameOrigin(req, `https://${host}`, req.method === 'POST')) return refuse(res, 403, 'Refuzat: Origin străin');
-  if (host === REPORT_HOST) {
-    if (req.method !== 'GET') return refuse(res, 405, 'Metodă refuzată');
+  const action = rule('api_lan_public', {
+    https: req.headers['x-forwarded-proto'] === 'https', is_console: host === CONSOLE_HOST, is_report: host === REPORT_HOST,
+    local_path: localPath(req.url), origin_ok: sameOrigin(req, `https://${host}`, req.method === 'POST'),
+    is_get: req.method === 'GET', is_post: req.method === 'POST',
     // The console checks the signature; the gateway only lets report links through.
-    if (!/^\/report\/[^/?]+(\?|$)/.test(req.url ?? '')) return refuse(res, 404, 'Inexistent');
+    report_path: /^\/report\/[^/?]+(\?|$)/.test(req.url ?? ''),
+  });
+  if (action === 'bad_host') return refuse(res, 403, 'Refuzat: Host străin');
+  if (action === 'bad_path') return refuse(res, 400, 'Cale refuzată');
+  if (action === 'bad_origin') return refuse(res, 403, 'Refuzat: Origin străin');
+  if (action === 'bad_method') return refuse(res, 405, 'Metodă refuzată');
+  if (action === 'not_found') return refuse(res, 404, 'Inexistent');
+  if (action === 'report') {
     const report = reportEndpoint(port);
     return forward(req, res, report.ip, report.port);
   }
-  if (req.method !== 'GET' && req.method !== 'POST') return refuse(res, 405, 'Metodă refuzată');
   access.authorize(req, res).then(
     (ok) => {
       if (ok && !res.headersSent) forward(req, res, '127.0.0.1', port);

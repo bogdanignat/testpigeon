@@ -37,7 +37,7 @@ reference: build/core
 export: build/core
 	node rattle/export.mjs
 
-build/rattle/main.rt src/spec.ts &: rattle/generate.mjs rattle/rules $(wildcard rattle/rules/*.rt) rattle/src/streams.rt rattle/src/worker.rt
+build/rattle/main.rt src/spec.ts &: rattle/generate.mjs rattle/rules $(wildcard rattle/rules/*.rt) rattle/src/streams.rt rattle/src/api.rt rattle/src/worker.rt
 	node rattle/generate.mjs
 
 # Stage 0 resumes partially built crates. Never reuse its work directory after a source edit.

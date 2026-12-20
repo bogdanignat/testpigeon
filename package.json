@@ -15,7 +15,7 @@
     "start": "node --import tsx console/main.ts",
     "console": "node --import tsx console/main.ts",
     "mcp": "node --import tsx console/mcp.ts",
-    "test": "node --test rattle/tests/stage.test.ts rattle/tests/backend.test.ts rattle/tests/core.test.ts test/console.test.ts test/batch-status.test.ts",
+    "test": "node --test rattle/tests/stage.test.ts rattle/tests/backend.test.ts rattle/tests/core.test.ts test/console.test.ts test/batch-status.test.ts test/api-decisions.test.ts",
     "compare": "make compare",
     "typecheck": "tsc --noEmit",
     "check": "pnpm typecheck && pnpm test",

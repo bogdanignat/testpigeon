@@ -204,14 +204,21 @@ create table if not exists migrations (name text primary key);
 `;
 
 /** The tab a page shows: the case's own kind, then ?kind=, then ?zone=Chat or the old ?zone=Evaluri links; browser otherwise. */
-export const pageKind = (filters: RunFilters): 'eval' | 'browser' =>
-  filters.case ? (isEval(filters.case) ? 'eval' : 'browser')
-  : filters.kind === 'eval' || filters.kind === 'browser' ? filters.kind
-  : filters.zone === CHAT || filters.zone === 'Evaluri' ? 'eval' : 'browser';
+export const pageKind = (filters: RunFilters): 'eval' | 'browser' => rule('api_page_kind', {
+  has_case: !!filters.case,
+  case_eval: !!filters.case && isEval(filters.case),
+  kind_eval: filters.kind === 'eval',
+  kind_browser: filters.kind === 'browser',
+  eval_zone: filters.zone === CHAT || filters.zone === 'Evaluri',
+});
 
 /** ?zone= on a tab. Old ?zone=Evaluri links on the evaluations tab name its Chat zone; a case moved by hand to Evaluri still matches. */
-export const zoneMatches = (evals: boolean, filter: string | undefined, zone: string) =>
-  !filter || zone === filter || (evals && filter === 'Evaluri' && zone === CHAT);
+export const zoneMatches = (evals: boolean, filter: string | undefined, zone: string) => rule('api_zone_match', {
+  has_filter: !!filter,
+  same: zone === filter,
+  evals,
+  legacy_eval_chat: filter === 'Evaluri' && zone === CHAT,
+}) === 'yes';
 
 const toRun = (row: Record<string, unknown> | undefined) => (row ? (JSON.parse(String(row.data)) as Run) : undefined);
 
@@ -384,7 +391,13 @@ function history(db: DatabaseSync, filters: RunFilters, categories: ReturnType<t
     count(*) filter (where screenshot_count > 0) as photo, count(*) filter (where ${slow}) as slow` + joined + clause() + ' group by status').all(...args)) {
     counts[row.status as Status] = Number(row.n);
     if (!evals) slowCount += Number(row.slow);
-    if (!filters.status || filters.status === row.status || (filters.status === 'active' && ['running', 'queued'].includes(String(row.status)))) {
+    if (rule('api_history_status', {
+      has_filter: !!filters.status,
+      same_status: filters.status === row.status,
+      filter_active: filters.status === 'active',
+      queued: String(row.status) === 'queued',
+      running: String(row.status) === 'running',
+    }) === 'count') {
       video += Number(row.video);
       photo += Number(row.photo);
     }
