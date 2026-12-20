@@ -1,0 +1,34 @@
+// 65. Actualizează istoricul la prima citire și când datele diferă.
+// no yes
+#[total]
+fn changed_history(seen: bool, same: bool) -> u8 {
+    if seen && same { 0 } else { 1 }
+}
+
+// 66. Acceptă analiza doar la final, cu text, autor și dată valide.
+// no yes
+#[total]
+fn analysis(valid_body: bool, valid_author: bool, valid_time: bool, terminal: bool) -> u8 {
+    if valid_body && valid_author && valid_time && terminal { 1 } else { 0 }
+}
+
+// 67. Lista evaluatorilor trebuie să conțină doar opțiuni disponibile, fără dubluri.
+// no yes
+#[total]
+fn review_list(array: bool, distinct: bool, available: bool) -> u8 {
+    if array && distinct && available { 1 } else { 0 }
+}
+
+// 68. Verifică răspunsul și textul. Urma evaluării poate lipsi doar în caz de eroare.
+// ok status body trace
+#[total]
+fn review_result(answer: bool, text: bool, error: bool, trace: bool, valid_trace: bool) -> u8 {
+    if !answer { 1 } else if !text { 2 } else if (!error || trace) && !valid_trace { 3 } else { 0 }
+}
+
+// 69. Scrie arhiva doar dacă selecția nu este goală și corespunde exact cererii.
+// no yes
+#[total]
+fn write_archive(any: bool, exact: bool) -> u8 {
+    if any && exact { 1 } else { 0 }
+}

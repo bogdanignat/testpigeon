@@ -1,0 +1,39 @@
+// 39. Acceptă în coadă doar cereri noi. Verifică separat cazurile locale și cele pe etape.
+// ok status continuation local staged model
+#[total]
+fn enqueue(queued: bool, continuation: bool, local: bool, stage: bool, engine: bool, mode: bool,
+           chain: bool, configured: bool, matches: bool) -> u8 {
+    if !queued { 1 } else if continuation { 2 } else if local { 3 }
+    else if stage || engine || mode || chain { 4 } else if configured && !matches { 5 } else { 0 }
+}
+
+// 40. Înregistrarea manuală cere o țintă, un început valid și verificarea bazei, fără model.
+// ok status target start options path
+#[total]
+fn recording(running: bool, recording: bool, db: bool, target: bool, start: bool, hash: bool, model: bool,
+             mode: bool, chain: bool, continuation: bool, path: bool) -> u8 {
+    if !running || !recording || !db { 1 } else if !target { 2 } else if !start { 3 }
+    else if hash || model || mode || chain || continuation { 4 } else if !path { 5 } else { 0 }
+}
+
+// 41. Modul ales cere model automat. Full și Playwright cer ținta de test și verificarea bazei.
+// ok model target
+#[total]
+fn submit_mode(auto: bool, full: bool, replay: bool, test: bool, db: bool) -> u8 {
+    if !auto { 1 } else if (full || replay) && (!test || !db) { 2 } else { 0 }
+}
+
+// 42. Reluarea automată e permisă pe ținta de test cu verificarea bazei activă.
+// no yes
+#[total]
+fn replay_target(auto: bool, test: bool, db: bool) -> u8 {
+    if auto && test && db { 1 } else { 0 }
+}
+
+// 43. La etapa mare nativă, tratează separat triajul și Opus. Verifică ruta celorlalte modele.
+// allow refuse triage
+#[total]
+fn route(model: bool, opus: bool, triage: bool, large: bool, native: bool, ported: bool, gateway: bool, eligible: bool) -> u8 {
+    if large && native && triage { 2 } else if large && native && opus { 0 }
+    else if model && ((!ported && !gateway) || !eligible) { 1 } else { 0 }
+}

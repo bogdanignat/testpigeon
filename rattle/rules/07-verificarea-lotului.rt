@@ -1,0 +1,28 @@
+// 35. Analiza e obligatorie la eșec sau eroare dacă există evaluatori. La întrerupere e opțională.
+// ignore optional required
+#[total]
+fn failure(failed: bool, error: bool, interrupted: bool, reviewers: bool) -> u8 {
+    if !failed && !error && !interrupted { 0 }
+    else if interrupted || !reviewers { 1 } else { 2 }
+}
+
+// 36. Așteaptă rulările și evaluările în curs. Dacă lipsesc verificări, lotul rămâne neverificat.
+// wait done unverified
+#[total]
+fn batch(queued: bool, running: bool, pending: bool, missing: bool) -> u8 {
+    if queued || running || pending { 0 } else if missing { 2 } else { 1 }
+}
+
+// 37. Confirmat, contestat și neclar sunt răspunsuri. O eroare nu e răspuns.
+// no yes
+#[total]
+fn answer(confirmed: bool, disputed: bool, unclear: bool) -> u8 {
+    if confirmed || disputed || unclear { 1 } else { 0 }
+}
+
+// 38. Cere o evaluare nouă dacă lipsește cea anterioară sau a dat eroare.
+// no yes
+#[total]
+fn request_review(previous: bool, error: bool) -> u8 {
+    if !previous || error { 1 } else { 0 }
+}

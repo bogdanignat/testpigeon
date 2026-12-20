@@ -1,0 +1,90 @@
+// 53. Cere următoarea acțiune pentru o rulare, de la preluare până la indexarea fișierelor.
+// A target reports completed effects. The coordinator chooses the next effect.
+// claim wait execute persist fail media done
+#[total]
+fn cycle(polled: bool, found: bool, executed: bool, saved: bool, save_error: bool, recovered: bool, indexed: bool) -> u8 {
+    if indexed { 6 } else if saved || recovered { 5 } else if save_error { 4 }
+    else if executed { 3 } else if !polled { 0 } else if found { 2 } else { 1 }
+}
+
+// 54. Condu evaluarea pas cu pas. După răspuns, interpretează rezultatul și salvează-l.
+// claim idle read prepare ask parse save fail done
+#[total]
+fn review_cycle(polled: bool, found: bool, loaded: bool, ready: bool, answered: bool, parsed: bool,
+                failed: bool, finished: bool) -> u8 {
+    if finished { 8 } else if failed { 7 } else if !polled { 0 } else if !found { 1 }
+    else if !loaded { 2 } else if !ready { 3 } else if !answered { 4 } else if !parsed { 5 } else { 6 }
+}
+
+// 55. La etapa mare caută Opus. La cea mică încearcă Luna, apoi GLM.
+// none opus luna glm
+#[total]
+fn default_model(large: bool, opus: bool, luna: bool, glm: bool) -> u8 {
+    if large { if opus { 1 } else { 0 } }
+    else if luna { 2 } else if glm { 3 } else { 0 }
+}
+
+// 56. Încadrează modelele cunoscute în etapa mare sau mică. Restul rămân neclasificate.
+// none large small
+#[total]
+fn classify(triage: bool, opus: bool, astra: bool, sol61: bool, sol56: bool, terra: bool,
+            gpt55: bool, luna: bool, glm: bool) -> u8 {
+    if triage || opus || astra || sol61 || sol56 || terra || gpt55 { 1 }
+    else if luna || glm { 2 } else { 0 }
+}
+
+// 57. Trimite comanda de oprire numai dacă a fost cerută și rularea încă nu s-a oprit.
+// no yes
+#[total]
+fn abort_run(requested: bool, already_stopped: bool) -> u8 {
+    if requested && !already_stopped { 1 } else { 0 }
+}
+
+// 58. Salvează doar rulări existente și active. Respectă anularea confirmată.
+// ignore persist cancel
+#[total]
+fn commit_run(exists: bool, running: bool, cancelled: bool, interrupted: bool) -> u8 {
+    if !exists || !running { 0 } else if cancelled && interrupted { 2 } else { 1 }
+}
+
+// 59. Pentru o înregistrare folosește versiunea înregistrată. Altfel păstrează originalul.
+// original recorded
+#[total]
+fn version(recording: bool) -> u8 {
+    if recording { 1 } else { 0 }
+}
+
+// 60. Cazul sau ținta locală are prioritate. Altfel alege între Playwright și model.
+// local replay model
+#[total]
+fn driver(local_case: bool, local_target: bool, replay: bool) -> u8 {
+    if local_case || local_target { 0 } else if replay { 1 } else { 2 }
+}
+
+// 61. Cere un plan pentru reluare sau triaj.
+// no yes
+#[total]
+fn needs_plan(replay: bool, triage: bool) -> u8 {
+    if replay || triage { 1 } else { 0 }
+}
+
+// 62. Verifică întâi reluarea, apoi etapa. În rest sari peste verificarea specială.
+// skip replay stage
+#[total]
+fn check_result(replay: bool, staged: bool) -> u8 {
+    if replay { 1 } else if staged { 2 } else { 0 }
+}
+
+// 63. La expirarea timpului raportează timeout, chiar dacă s-a cerut și oprirea.
+// keep abort timeout
+#[total]
+fn stopped(aborted: bool, timed_out: bool) -> u8 {
+    if timed_out { 2 } else if aborted { 1 } else { 0 }
+}
+
+// 64. Reia ciclul dacă lotul era plin sau tocmai ai procesat o cerere.
+// no yes
+#[total]
+fn again(full_batch: bool, worked: bool) -> u8 {
+    if full_batch || worked { 1 } else { 0 }
+}

@@ -1,0 +1,43 @@
+// 70. Cere un caz pe etape din directorul principal. Nu porni etapa mică prea devreme.
+// ok root early
+#[total]
+fn explicit_case(staged: bool, root: bool, small: bool, needs_large: bool) -> u8 {
+    if !staged || !root { 1 } else if small && needs_large { 2 } else { 0 }
+}
+
+// 71. Reluarea în lot exclude cazurile locale, invalide, nepregătite sau în așteptare.
+// no yes
+#[total]
+fn bulk_replay(local: bool, valid: bool, ready: bool, pending: bool) -> u8 {
+    if !local && valid && ready && !pending { 1 } else { 0 }
+}
+
+// 72. La pornire verifică modelul ales. Pentru rularea completă trebuie și un model mic disponibil.
+// ok mismatch missing
+#[total]
+fn launch_model(replay: bool, auto: bool, matches: bool, local: bool, offered: bool, full: bool, small: bool) -> u8 {
+    if replay { 0 } else if !auto && !matches { 1 }
+    else if !local && (!offered || (full && !small)) { 2 } else { 0 }
+}
+
+// 73. Respectă opțiunea explicită pentru baza de date. Refuză Playwright dacă verificarea e oprită.
+// enabled disabled refuse
+#[total]
+fn verify(explicit: bool, checked: bool, inherited_off: bool, replay: bool) -> u8 {
+    let enabled = if explicit { checked } else { !inherited_off };
+    if enabled { 0 } else if replay { 2 } else { 1 }
+}
+
+// 74. Rezumatul trebuie să corespundă cazului. La reluare nu trebuie să declare un model.
+// ok case model
+#[total]
+fn summary_identity(same: bool, replay: bool, model: bool) -> u8 {
+    if !same { 1 } else if replay && model { 2 } else { 0 }
+}
+
+// 75. Verifică amprenta și calea cazului. O înregistrare nu poate porni ca etapă.
+// ok hash path recording
+#[total]
+fn stage_input(hash: bool, path: bool, recording: bool) -> u8 {
+    if !hash { 1 } else if !path { 2 } else if recording { 3 } else { 0 }
+}

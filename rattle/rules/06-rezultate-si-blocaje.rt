@@ -1,0 +1,42 @@
+// 29. Separă succesul și întreruperea de problemele tehnice și de testele eșuate.
+// passed interrupted error failed
+#[total]
+fn summary(success: bool, interrupted: bool, infrastructure: bool, fatal: bool, failed: bool) -> u8 {
+    if success { 0 } else if interrupted { 1 } else if infrastructure || fatal || !failed { 2 } else { 3 }
+}
+
+// 30. Fără pași, testul local dă eroare. Un pas nereușit înseamnă eșec.
+// passed interrupted error failed
+#[total]
+fn local_result(aborted: bool, error: bool, steps: bool, bad_step: bool) -> u8 {
+    if aborted { 1 } else if !steps { 2 } else if error || bad_step { 3 } else { 0 }
+}
+
+// 31. La o reluare declarată reușită, verifică ieșirea procesului și fiecare pas.
+// ok exit empty step
+#[total]
+fn replay_result(success: bool, clean_exit: bool, steps: bool, bad_step: bool) -> u8 {
+    if !success { 0 } else if !clean_exit { 1 } else if !steps { 2 } else if bad_step { 3 } else { 0 }
+}
+
+// 32. Expirarea timpului și oprirea au prioritate față de lipsa dovezilor sau respingere.
+// keep rejected replay_gap proof_gap timeout interrupted
+#[total]
+fn verdict(timeout: bool, stopped: bool, proof: bool, replay: bool, rejected: bool) -> u8 {
+    if timeout { 4 } else if stopped { 5 } else if proof { 3 } else if replay { 2 }
+    else if rejected { 1 } else { 0 }
+}
+
+// 33. Dacă rularea a fost oprită, marchează întrerupere. Altfel marchează eroare.
+// error interrupted
+#[total]
+fn exception(aborted: bool) -> u8 {
+    if aborted { 1 } else { 0 }
+}
+
+// 34. Blochează ținta dacă procesul a căzut, curățarea a eșuat sau au rămas procese active.
+// no yes
+#[total]
+fn block(cleanup_failed: bool, survivors: bool, crashed: bool) -> u8 {
+    if cleanup_failed || survivors || crashed { 1 } else { 0 }
+}
