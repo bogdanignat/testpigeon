@@ -1,0 +1,40 @@
+name: Rattle boundaries
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  rattle-pr-boundary:
+    name: Rattle PR boundary
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout PR merge commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Verifică commiturile și scriptul din head; rulează verificatorul din bază sau, la instalare, protejează regulile/testele.
+      - name: Check PR boundary
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          git cat-file -e "${BASE_SHA}^{commit}"
+          git cat-file -e "${HEAD_SHA}^{commit}"
+          git cat-file -e "$HEAD_SHA:.github/scripts/check-pr.mjs"
+          if git cat-file -e "$BASE_SHA:.github/scripts/check-pr.mjs" 2>/dev/null; then
+            git show "$BASE_SHA:.github/scripts/check-pr.mjs" | node --input-type=module - "$BASE_SHA" "$HEAD_SHA"
+          else
+            git diff --quiet --no-renames "$BASE_SHA...$HEAD_SHA" -- rattle/rules rattle/tests
+          fi
+
+      - name: Test PR checker
+        run: node --test .github/tests/check-pr.test.mjs
