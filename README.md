@@ -35,9 +35,10 @@ scenario version and determines which stage can run. It directs each run
 and review, including recovery if a save fails. It also checks model choices,
 evidence, cancellations, review results and archive eligibility.
 
-The [rules](rattle/rules.rt) define actions and verdicts. The
-[worker](rattle/worker.rt) processes queue, history and review requests
-with [stream helpers](rattle/streams.rt). TypeScript handles the UI, HTTP,
+The [80 rules by topic](rattle/README.md) define actions and verdicts.
+Their [reference tests](rattle/tests/) live separately. The
+[worker](rattle/src/worker.rt) processes queue, history and review requests
+with [stream helpers](rattle/src/streams.rt). TypeScript handles the UI, HTTP,
 MCP, input parsing, browser and model calls, filesystem access, timers and
 SQL. It supplies facts and performs the actions the worker requests. SQLite
 holds the transaction lock across selection and the guarded update. Each
@@ -92,6 +93,12 @@ opens only loopback pages. `pnpm mcp` runs the stdio adapter.
 The bundled `native/linux-x64/core` is ready to run. The commands below are
 for developers rebuilding it. After editing the rules, streams or worker under `rattle/`, run
 `make export` to generate the dispatcher, bindings and portable answers.
+Only the build directory contains the combined source (`build/rattle/main.rt`).
+The sorted filenames in `rattle/rules/` preserve the protocol order.
+Keep rules and reference tests unchanged in implementation PRs.
+Run `make check-pr BASE=main` for implementation changes or
+`make check-rules BASE=main` for an approved rule change. Replace `main`
+with the PR's target branch. Both checks include local edits.
 Review the changes, install `build/core` as `native/linux-x64/core` and update
 the SHA-256 digest in `src/rattle.ts`. Run `make compare` and `pnpm check`. The upstream license and notices are under
 `third-party/rattle`. The console is based on Midscene QA v0.5.3.

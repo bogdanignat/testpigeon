@@ -9,5 +9,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["nodes/**/*.ts", "src/**/*.ts", "test/**/*.ts", "console/**/*.ts", "packs/**/*.ts"]
+  "include": ["nodes/**/*.ts", "src/**/*.ts", "test/**/*.ts", "rattle/tests/**/*.ts", "console/**/*.ts", "packs/**/*.ts"]
 }
