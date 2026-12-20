@@ -1,0 +1,314 @@
+// Orice cerere HTTP: accepta doar host valid si origine valida, sau GET fara origine.
+// allow refuse
+#[total]
+fn api_http_guard(host_ok: bool, origin_ok: bool, origin_present: bool, is_post: bool) -> u8 {
+    if host_ok && (origin_ok || (!origin_present && !is_post)) { 0 } else { 1 }
+}
+
+// Formular trimis prin POST: verifica pe rand tipul, marimea, parsarea si tokenul CSRF.
+// ok media_type too_large bad_body bad_csrf
+#[total]
+fn api_form(content_type: bool, size_ok: bool, parsed: bool, token_ok: bool) -> u8 {
+    if !content_type { 1 } else if !size_ok { 2 } else if !parsed { 3 } else if !token_ok { 4 } else { 0 }
+}
+
+// Link semnat catre raport: permite doar cu expirare valida, neexpirata si semnatura corecta.
+// allow refuse
+#[total]
+fn api_report_link(valid_expires: bool, not_expired: bool, sig_ok: bool) -> u8 {
+    if valid_expires && not_expired && sig_ok { 0 } else { 1 }
+}
+
+// Cale de raport ceruta: serveste doar fisiere HTML obisnuite, absolute, din radacina rapoartelor.
+// ok deny
+#[total]
+fn api_report_path(present: bool, absolute: bool, html: bool, in_root: bool, real_match: bool, regular: bool) -> u8 {
+    if present && absolute && html && in_root && real_match && regular { 0 } else { 1 }
+}
+
+// Antet Range la descarcare: alege raspuns complet, partial sau interval invalid.
+// full partial invalid
+#[total]
+fn api_byte_range(present: bool, bytes_unit: bool, multi: bool, syntax: bool, has_bound: bool, ordered: bool) -> u8 {
+    if !present || !bytes_unit || multi { 0 } else if !syntax || !has_bound || !ordered { 2 } else { 1 }
+}
+
+// Pagina cu filtru de scenariu: spune daca scenariul lipseste, exista sau nu e cerut.
+// none ok missing
+#[total]
+fn api_page_scenario(named: bool, has_runs: bool, in_catalog: bool) -> u8 {
+    if !named { 0 } else if has_runs || in_catalog { 1 } else { 2 }
+}
+
+// Afisarea rularilor: alege intre zona curenta si arhiva dupa rulare sau filtru.
+// current archive
+#[total]
+fn api_archive_scope(has_run: bool, run_archived: bool, is_runs: bool, filter_archive: bool) -> u8 {
+    if has_run { if run_archived { 1 } else { 0 } } else if is_runs && filter_archive { 1 } else { 0 }
+}
+
+// Pagina de rerulare: refuza rularea inexistenta, fara tinte sau inca ocupata.
+// ok missing unavailable
+#[total]
+fn api_rerun_page(exists: bool, has_targets: bool, queued: bool, running: bool) -> u8 {
+    if !exists { 1 } else if !has_targets || busy(queued, running) == 1 { 2 } else { 0 }
+}
+
+// Trimiterea unei rulari: verifica tintele, campurile, id-ul cererii, modelul, tinta si baza de verificare.
+// ok no_targets fields request_id model target verify_db
+#[total]
+fn api_submit_base(has_targets: bool, fields_ok: bool, request_id_ok: bool, model_ok: bool, target_ok: bool, verify_db_ok: bool) -> u8 {
+    if !has_targets { 1 } else if !fields_ok { 2 } else if !request_id_ok { 3 } else if !model_ok { 4 } else if !target_ok { 5 } else if !verify_db_ok { 6 } else { 0 }
+}
+
+// Modul trimiterii: refuza adaptorul, modul necunoscut sau amestecat, apoi delega la submit_mode.
+// ok adapter unknown mixed model target
+#[total]
+fn api_mode(adapter: bool, known: bool, engine: bool, parent: bool, bulk: bool, rerun: bool, auto: bool, full: bool, replay: bool, test: bool, db: bool) -> u8 {
+    if adapter { 1 } else if !known { 2 } else if engine || parent || bulk || rerun { 3 } else { let m = submit_mode(auto, full, replay, test, db); if m == 1 { 4 } else if m == 2 { 5 } else { 0 } }
+}
+
+// Reluare sau trimitere in masa: verifica motorul, regulile pentru masa si tinta reluarii.
+// ok engine bulk target
+#[total]
+fn api_replay(engine_ok: bool, bulk: bool, one: bool, replay: bool, named: bool, parent: bool, rerun: bool, auto: bool, test: bool) -> u8 {
+    if !engine_ok { 1 } else if bulk && (!one || !replay || named || parent || rerun) { 2 } else if replay && replay_target(auto, test, true) == 0 { 3 } else { 0 }
+}
+
+// Cazurile selectate la trimitere: refuza lista goala sau cazurile invalide.
+// ok empty_bulk invalid
+#[total]
+fn api_cases(bulk: bool, any: bool, valid: bool) -> u8 {
+    if bulk && !any { 1 } else if !any || !valid { 2 } else { 0 }
+}
+
+// Lansarea unui caz explicit: blocheaza radacina, cazurile inactive, arhivate sau trimise prea devreme.
+// ok root inactive archived early
+#[total]
+fn api_launch_gate(local: bool, explicit: bool, small: bool, staged: bool, root: bool, needs_large: bool, useless: bool, archived: bool) -> u8 {
+    if !explicit { 0 } else if !local { let exp = explicit_case(staged, root, small, needs_large); if exp == 1 { 1 } else { let act = activity(useless, archived); if act == 1 { 2 } else if act == 2 { 3 } else if exp == 2 { 4 } else { 0 } } } else if small && explicit_case(staged, root, true, needs_large) == 2 { 4 } else { 0 }
+}
+
+// Rularea parinte la rerulare: refuza parinti multipli sau un parinte diferit de cel trimis.
+// ok ambiguous
+#[total]
+fn api_parent(multiple: bool, rerun: bool, supplied: bool, same: bool) -> u8 {
+    if multiple || (rerun && supplied && !same) { 1 } else { 0 }
+}
+
+// Cerere repetata cu acelasi id: pune in coada, refoloseste rezultatul identic sau refuza.
+// enqueue reuse reject
+#[total]
+fn api_retry(sent: bool, same_size: bool, identical: bool) -> u8 {
+    if !sent { 0 } else if same_size && identical { 1 } else { 2 }
+}
+
+// Rulare noua pe aceeasi tinta: delega la conflict cand o rulare activa o blocheaza.
+// no yes
+#[total]
+fn api_conflict(same: bool, queued: bool, running: bool, full: bool, active_full: bool) -> u8 {
+    if same { conflict(busy(queued, running) == 1, full, active_full) } else { 0 }
+}
+
+// Setari de recenzie salvate: marcheaza grupul de recenzori indisponibil ca invechit.
+// no yes
+#[total]
+fn api_stale(eval: bool, local: bool, custom: bool, available: bool) -> u8 {
+    let group = reviewers(eval, local, custom); if !available && (group == 2 || group == 3) { 1 } else { 0 }
+}
+
+// Dupa trimitere: alege pagina cazului, a rularii sau lista de rulari potrivita.
+// case_page run_page runs_browser runs_eval
+#[total]
+fn api_submit_redirect(full: bool, single: bool, all_eval: bool) -> u8 {
+    if full { if single { 0 } else { 2 } } else if single { 1 } else if all_eval { 3 } else { 2 }
+}
+
+// Deblocarea unei tinte: refuza tinta lipsa sau necunoscuta si cererea fara rulare.
+// ok target run
+#[total]
+fn api_unblock(present: bool, local: bool, known: bool, scoped: bool, run: bool) -> u8 {
+    if !present || (!local && !known) { 1 } else if scoped && !run { 2 } else { 0 }
+}
+
+// Arhivarea unei rulari: refuza cheia invalida sau rularea deja schimbata.
+// ok bad_key changed
+#[total]
+fn api_archive(valid_key: bool, archived: bool) -> u8 {
+    if !valid_key { 1 } else if !archived { 2 } else { 0 }
+}
+
+// Anularea unui lot: refuza lotul lipsa sau deja terminat.
+// ok missing finished
+#[total]
+fn api_cancel(has_batch: bool, cancelled: bool) -> u8 {
+    if !has_batch { 1 } else if !cancelled { 2 } else { 0 }
+}
+
+// Cerere de recenzie: verifica campurile, numarul, modelele, optiunile si pagina de detaliu.
+// ok fields count empty unknown flags detail
+#[total]
+fn api_review(fields_ok: bool, count_ok: bool, any_model: bool, known_models: bool, flags_ok: bool, detail: bool, single: bool) -> u8 {
+    if !fields_ok { 1 } else if !count_ok { 2 } else if !any_model { 3 } else if !known_models { 4 } else if !flags_ok { 5 } else if detail && !single { 6 } else { 0 }
+}
+
+// Dupa cererea de recenzie: revine la detaliu, arhiva sau lista de rulari.
+// detail archive runs
+#[total]
+fn api_review_redirect(detail: bool, archive: bool) -> u8 {
+    if detail { 0 } else if archive { 1 } else { 2 }
+}
+
+// Lista de recenzori din formular: refuza lista oprita dar completata, goala, duplicata sau necunoscuta.
+// ok off empty duplicate unknown
+#[total]
+fn api_reviewers(on: bool, any: bool, distinct: bool, available: bool) -> u8 {
+    if !on && any { 1 } else if !on { 0 } else if !any { 2 } else if review_list(true, distinct, available) == 1 { 0 } else if !distinct { 3 } else { 4 }
+}
+
+// Setari globale de recenzie: verifica adaptorul, campurile, intentia, modul, recenzorii si modelul.
+// ok adapter fields intent mode reviewers model
+#[total]
+fn api_global_settings(adapter: bool, fields_ok: bool, intent_ok: bool, mode_ok: bool, reviewers_ok: bool, has_model: bool, eligible: bool) -> u8 {
+    if adapter { 1 } else if !fields_ok { 2 } else if !intent_ok { 3 } else if !mode_ok { 4 } else if !reviewers_ok { 5 } else if has_model && !eligible { 6 } else { 0 }
+}
+
+// Formular de recenzie pe caz: verifica adaptorul, campurile, modul, recenzorii, revenirea si caile.
+// ok adapter fields mode reviewers back empty
+#[total]
+fn api_case_review_form(adapter: bool, fields_ok: bool, intent_ok: bool, mode_ok: bool, reviewers_ok: bool, back_ok: bool, any_path: bool) -> u8 {
+    if adapter { 1 } else if !fields_ok || !intent_ok { 2 } else if !mode_ok { 3 } else if !reviewers_ok { 4 } else if !back_ok { 5 } else if !any_path { 6 } else { 0 }
+}
+
+// O setare de recenzie pe caz: refuza cazurile locale sau eval, apoi delega la policy.
+// ok local eval invalid model
+#[total]
+fn api_setting(local: bool, eval: bool, valid: bool, saved: bool, model: bool, inherit: bool, keep: bool, eligible: bool) -> u8 {
+    if local { 1 } else if eval { 2 } else { let check = policy(valid || (!model && (inherit || keep) && saved), !model || eligible, true); if check == 1 { 3 } else if check == 2 { 4 } else { 0 } }
+}
+
+// Dupa salvarea recenziei pe caz: revine la pagina anterioara, la caz sau la setari.
+// back case_saved settings_saved
+#[total]
+fn api_case_review_redirect(has_back: bool, single: bool, valid_first: bool) -> u8 {
+    if has_back { 0 } else if single && valid_first { 1 } else { 2 }
+}
+
+// Grupare de cai: salveaza, reseteaza sau refuza caile lipsa, duplicate, zona ori grupul invalid.
+// save paths duplicate invalid reset zone group
+#[total]
+fn api_group(paths: bool, unique: bool, reset_field: bool, reset: bool, zone: bool, group: bool) -> u8 {
+    if !paths { 1 } else if !unique { 2 } else if reset_field && !reset { 3 } else if reset { 4 } else if !zone { 5 } else if !group { 6 } else { 0 }
+}
+
+// Corectie trimisa: alege consola sau stdio si refuza clientul sau campurile gresite.
+// console stdio bad_client bad_fields
+#[total]
+fn api_correction_gate(has_client: bool, is_stdio: bool, fields_ok: bool) -> u8 {
+    if has_client && !is_stdio { 2 } else if !fields_ok { 3 } else if is_stdio { 1 } else { 0 }
+}
+
+// Continutul corectiei: delega la correction, apoi verifica hash-ul curent si YAML-ul.
+// ok path author body hash yaml
+#[total]
+fn api_correction(known: bool, author: bool, body: bool, current: bool, valid: bool) -> u8 {
+    let check = correction(known, true, author, body); if check == 1 { 1 } else if check == 3 { 2 } else if check == 4 { 3 } else if !current { 4 } else if !valid { 5 } else { 0 }
+}
+
+// Triere caz: il marcheaza inutil sau activ, ori refuza cererea necunoscuta sau nepotrivita.
+// reject useless active
+#[total]
+fn api_triage(known: bool, useless: bool, active: bool, linked: bool, matches: bool) -> u8 {
+    if !known || (!useless && !active) || (linked && !matches) { 0 } else if useless { 1 } else { 2 }
+}
+
+// Dupa triere: revine la rulare sau la lista potrivita de cazuri, browser ori eval.
+// run_detail useless_browser useless_eval cases_browser cases_eval
+#[total]
+fn api_triage_redirect(has_run: bool, active: bool, is_eval: bool) -> u8 {
+    if has_run { 0 } else if active { if is_eval { 2 } else { 1 } } else if is_eval { 4 } else { 3 }
+}
+
+// Export Playwright: refuza cazul lipsa sau exportul respins.
+// ok missing refused
+#[total]
+fn api_export_playwright(found: bool, refused: bool) -> u8 {
+    if !found { 1 } else if refused { 2 } else { 0 }
+}
+
+// Cerere de automatizare: doar prin stdio, intoarce catalogul, starea lotului sau eroare.
+// deny catalog status bad_request
+#[total]
+fn api_automation_request(is_stdio: bool, has_batch: bool, valid_offset: bool, valid_batch_id: bool) -> u8 {
+    if !is_stdio { 0 } else if !has_batch { 1 } else if !valid_offset || !valid_batch_id { 3 } else { 2 }
+}
+
+// Valoare salvata in raspuns: o include doar daca e partajata si nevida.
+// omit include
+#[total]
+fn api_saved(shared: bool, nonempty: bool) -> u8 {
+    if shared && nonempty { 1 } else { 0 }
+}
+
+// Etapele unui lot: spune daca are Playwright, etape intermediare, ambele sau niciuna.
+// none playwright staged both
+#[total]
+fn api_batch_stages(all_playwright: bool, has_staged: bool) -> u8 {
+    if all_playwright && has_staged { 3 } else if all_playwright { 1 } else if has_staged { 2 } else { 0 }
+}
+
+// Tipul paginii: alege browser sau eval dupa caz, filtrul de tip sau zona.
+// browser eval
+#[total]
+fn api_page_kind(has_case: bool, case_eval: bool, kind_eval: bool, kind_browser: bool, eval_zone: bool) -> u8 {
+    if has_case { if case_eval { 1 } else { 0 } } else if kind_eval { 1 } else if kind_browser { 0 } else if eval_zone { 1 } else { 0 }
+}
+
+// Filtru de zona: potriveste zona identica sau vechiul chat eval in zona evals.
+// no yes
+#[total]
+fn api_zone_match(has_filter: bool, same: bool, evals: bool, legacy_eval_chat: bool) -> u8 {
+    if !has_filter || same || (evals && legacy_eval_chat) { 1 } else { 0 }
+}
+
+// Filtru de stare in istoric: numara starea identica sau rularile ocupate pentru filtrul activ.
+// skip count
+#[total]
+fn api_history_status(has_filter: bool, same_status: bool, filter_active: bool, queued: bool, running: bool) -> u8 {
+    if !has_filter || same_status || (filter_active && busy(queued, running) == 1) { 1 } else { 0 }
+}
+
+// Acces local la pagina de conectare: afiseaza pagina, emite sau revoca accesul, ori refuza.
+// not_found page bad_method bad_origin revoke issue
+#[total]
+fn api_access_local(is_connect: bool, is_get: bool, is_post: bool, origin_ok: bool, is_revoke: bool) -> u8 {
+    if !is_connect { 0 } else if is_get { 1 } else if !is_post { 2 } else if !origin_ok { 3 } else if is_revoke { 4 } else { 5 }
+}
+
+// Acces public: serveste conectarea sau lasa doar utilizatorii autentificati.
+// page connect bad_method allow unauthorized
+#[total]
+fn api_access_public(is_connect: bool, is_get: bool, is_post: bool, signed_in: bool) -> u8 {
+    if is_connect { if is_get { 0 } else if is_post { 1 } else { 2 } } else if signed_in { 3 } else { 4 }
+}
+
+// Conectare cu cod: verifica originea, corpul, sesiunea, codul si limita de emitere.
+// bad_origin too_large already_signed bad_code limit issued
+#[total]
+fn api_access_connect(origin_ok: bool, body_ok: bool, signed_in: bool, code_ok: bool, code_live: bool, issued: bool) -> u8 {
+    if !origin_ok { 0 } else if !body_ok { 1 } else if signed_in { 2 } else if !code_ok || !code_live { 3 } else if !issued { 4 } else { 5 }
+}
+
+// Server LAN local: permite doar conectarea prin GET sau POST cu host si origine valide.
+// allow bad_origin not_found bad_method
+#[total]
+fn api_lan_local(host_ok: bool, origin_ok: bool, is_connect: bool, is_get: bool, is_post: bool) -> u8 {
+    if !host_ok || !origin_ok { 1 } else if !is_connect { 2 } else if !is_get && !is_post { 3 } else { 0 }
+}
+
+// Server LAN public prin HTTPS: alege consola sau raportul si refuza host, cale, origine ori metoda gresita.
+// console report bad_host bad_path bad_origin bad_method not_found
+#[total]
+fn api_lan_public(https: bool, is_console: bool, is_report: bool, local_path: bool, origin_ok: bool, is_get: bool, is_post: bool, report_path: bool) -> u8 {
+    if !https || (!is_console && !is_report) { 2 } else if !local_path { 3 } else if !origin_ok { 4 } else if is_report { if !is_get { 5 } else if !report_path { 6 } else { 1 } } else if !is_get && !is_post { 5 } else { 0 }
+}

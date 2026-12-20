@@ -7,7 +7,7 @@ import { encode, nextStage, type Facts, type Stage } from './stage.ts';
 
 const executable = fileURLToPath(new URL('../build/core', import.meta.url));
 export const bundled = fileURLToPath(new URL('../native/linux-x64/core', import.meta.url));
-const digest = '6d499bfdc2302354c5631b312d876fc757c447af342b48f21418101e91012cb7';
+const digest = '973a8335ebbf978690865989e5e45aed602e52245d050097764fab5387fc9573';
 
 // The stage0 executable needs no shared libraries. Expose only its file and standard streams.
 const sandbox = (binary: string) => [

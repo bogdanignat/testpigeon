@@ -46,7 +46,8 @@ export function bind(source: Tables | Request) {
   // Pure classification and SQLite predicates repeat across many rows in one view.
   // Never memoize coordination events, queue scans or state changes.
   const hot = new Set<Rule>(['classify', 'model_class', 'eligible', 'stage_model', 'default_model', 'execution',
-    'terminal', 'review', 'reviewable', 'archive', 'activity', 'launch', 'answer', 'busy', 'settle', 'unblock', 'cancel', 'catalog_case', 'explicit_case', 'batch_blocked', 'bulk_replay', 'launch_model']);
+    'terminal', 'review', 'reviewable', 'archive', 'activity', 'launch', 'answer', 'busy', 'settle', 'unblock', 'cancel', 'catalog_case', 'explicit_case', 'batch_blocked', 'bulk_replay', 'launch_model',
+    'api_setting', 'api_conflict', 'api_launch_gate', 'api_stale', 'api_zone_match', 'api_history_status', 'reviewers', 'same_request']);
   const cache = new Map<string, number>();
   return function decide<K extends Rule>(key: K, input: Inputs<K>): Output<K> {
     const { names, labels } = spec[key];

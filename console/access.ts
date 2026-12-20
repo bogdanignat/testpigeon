@@ -8,6 +8,7 @@ import { closeSync, constants, fchmodSync, openSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { rule } from '../src/backend.ts';
 
 const LOCAL_ORIGIN = 'http://127.0.0.1:7418';
 const PUBLIC_ORIGIN = 'https://' + site.consoleHost;
@@ -175,25 +176,38 @@ export function createAccess(dir: string, now: () => number = Date.now) {
   };
 
   const connect = async (req: IncomingMessage, res: ServerResponse) => {
-    if (req.headers.origin !== PUBLIC_ORIGIN) return text(res, 403, 'Refuzat: Origin străin');
+    // Three checks so readSmall waits for the Origin and credentials.issue for the code.
+    if (rule('api_access_connect', { origin_ok: req.headers.origin === PUBLIC_ORIGIN, body_ok: true, signed_in: false,
+      code_ok: true, code_live: true, issued: true }) === 'bad_origin') return text(res, 403, 'Refuzat: Origin străin');
     const code = await readSmall(req);
-    if (code === undefined) return text(res, 413, 'Cerere prea mare', { connection: 'close' });
-    if (signedIn(req)) return text(res, 204, '');
-    if (!CODE.test(code) || !credentials.live('code', code, now())) return text(res, 403, SPENT);
+    const pre = rule('api_access_connect', {
+      origin_ok: true,
+      body_ok: code !== undefined,
+      signed_in: signedIn(req),
+      code_ok: code !== undefined && CODE.test(code),
+      code_live: code !== undefined && CODE.test(code) && credentials.live('code', code, now()),
+      issued: true,
+    });
+    if (pre === 'too_large') return text(res, 413, 'Cerere prea mare', { connection: 'close' });
+    if (pre === 'already_signed') return text(res, 204, '');
+    if (pre === 'bad_code') return text(res, 403, SPENT);
     const session = credentials.issue('session', now());
-    if (!session) return text(res, 429, 'Limita de sesiuni a fost atinsă. Gestionează accesul pe calculatorul local.');
+    if (rule('api_access_connect', { origin_ok: true, body_ok: true, signed_in: false, code_ok: true, code_live: true,
+      issued: !!session }) === 'limit' || !session) return text(res, 429, 'Limita de sesiuni a fost atinsă. Gestionează accesul pe calculatorul local.');
     text(res, 204, '', { 'set-cookie': `__Host-msqa=${session}; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_TTL_S}` });
   };
 
   return {
     close: credentials.close,
     local(req: IncomingMessage, res: ServerResponse): void {
-      if (pathOf(req) !== '/connect') return text(res, 404, 'Pagină inexistentă');
-      if (req.method === 'GET') return html(res, LOCAL_PAGE);
-      if (req.method !== 'POST') return text(res, 405, 'Metodă nepermisă', { allow: 'GET, POST' });
-      if (req.headers.origin !== LOCAL_ORIGIN) return text(res, 403, 'Refuzat: Origin străin');
+      const action = rule('api_access_local', { is_connect: pathOf(req) === '/connect', is_get: req.method === 'GET',
+        is_post: req.method === 'POST', origin_ok: req.headers.origin === LOCAL_ORIGIN, is_revoke: req.url === '/connect?revoke=all' });
+      if (action === 'not_found') return text(res, 404, 'Pagină inexistentă');
+      if (action === 'page') return html(res, LOCAL_PAGE);
+      if (action === 'bad_method') return text(res, 405, 'Metodă nepermisă', { allow: 'GET, POST' });
+      if (action === 'bad_origin') return text(res, 403, 'Refuzat: Origin străin');
       try {
-        if (req.url === '/connect?revoke=all') {
+        if (action === 'revoke') {
           credentials.revoke();
           return text(res, 204, '');
         }
@@ -206,14 +220,13 @@ export function createAccess(dir: string, now: () => number = Date.now) {
 
     /** The public side: true only when the caller may serve the request; false when this has answered it. */
     async authorize(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
-      if (pathOf(req) === '/connect') {
-        if (req.method === 'GET') html(res, CONNECT_PAGE);
-        else if (req.method === 'POST') await connect(req, res);
-        else text(res, 405, 'Metodă nepermisă', { allow: 'GET, POST' });
-        return false;
-      }
-      if (signedIn(req)) return true;
-      text(res, 401, NO_SESSION);
+      const action = rule('api_access_public', { is_connect: pathOf(req) === '/connect', is_get: req.method === 'GET',
+        is_post: req.method === 'POST', signed_in: pathOf(req) !== '/connect' && signedIn(req) });
+      if (action === 'allow') return true;
+      if (action === 'page') html(res, CONNECT_PAGE);
+      else if (action === 'connect') await connect(req, res);
+      else if (action === 'bad_method') text(res, 405, 'Metodă nepermisă', { allow: 'GET, POST' });
+      else text(res, 401, NO_SESSION);
       return false;
     },
   };

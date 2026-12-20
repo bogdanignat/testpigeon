@@ -3,6 +3,7 @@ import { streams } from './streams.ts';
 import { bind, rules, type Request, type Tables } from './core.ts';
 import { portable as portableTables } from './portable.ts';
 import { connect, compareBundled, type Comparison } from './rattle.ts';
+import { spec } from './spec.ts';
 import type { Facts, Stage } from './stage.ts';
 
 function checked(result: Comparison): Stage[] {
@@ -55,7 +56,9 @@ export function selectBackend(
       request('{\n:1100100\n}\n') !== '2,1') {
     throw Error('Rattle coordinator failed startup check');
   }
-  console.info('TestPigeon: Rattle coordinator ready, %d rules', rules.length);
+  const coreRules = rules.filter((key) => !spec[key].tag.startsWith(':')).length;
+  const apiRules = rules.length - coreRules;
+  console.info('TestPigeon: Rattle coordinator ready, %d rules, %d API decisions', coreRules, apiRules);
   return engine('Rattle', request);
 }
 

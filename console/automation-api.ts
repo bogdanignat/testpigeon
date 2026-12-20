@@ -41,7 +41,9 @@ function catalog(state: State, includeArchive: boolean) {
         archived: base.zone === ARCHIVE, include_archive: includeArchive, local: isLocalCase(c.path), staged: c.playwright !== undefined });
       if (kind === 'hide') return undefined;
       if (kind === 'local') return { ...base, requiredModel: '', requiredReviewModels: [], playwright: true, next: 'playwright' };
-      const requiredReviewModels = reviews.get(c.path) ?? autoReviewModels;
+      const requiredReviewModels = rule('reviewers', { eval: isEval(c.path), local: isLocalCase(c.path), custom: reviews.has(c.path) }) === 'custom'
+        ? reviews.get(c.path)!
+        : autoReviewModels;
       // playwright absent: an older fixture, e2e or eval case keeps its single model and its old reply.
       if (kind === 'plain') {
         return { ...base, requiredModel: executionModel(c.path, state.models, defaultModel, caseModels.get(c.path)), requiredReviewModels };
@@ -70,11 +72,11 @@ function catalog(state: State, includeArchive: boolean) {
 // What the batch saved when it was queued, not the rules of today. A list differing between runs is not reported as one.
 function saved(runs: Run[]) {
   const lists = new Set(runs.map(run => JSON.stringify(run.requiredReviewModels ?? null)));
-  const shared = lists.size === 1 ? runs[0].requiredReviewModels : undefined;
+  const shared = runs[0].requiredReviewModels;
   return {
     models: [...new Set(runs.flatMap(run => (run.model ? [run.model] : [])))],
     requiredReviewCount: runs.filter(run => run.requiredReviewModels?.length).length,
-    requiredReviewModels: shared?.length ? shared : undefined,
+    requiredReviewModels: rule('api_saved', { shared: lists.size === 1, nonempty: !!shared?.length }) === 'include' ? shared : undefined,
     verifyDb: runs[0].verifyDb ?? true,
   };
 }
@@ -84,9 +86,10 @@ function stages(state: State, runs: Run[]) {
   const paths = new Set(runs.map(run => run.casePath));
   const staged = state.cases().filter(c => c.playwright !== undefined && c.error === undefined && paths.has(c.path));
   let history: Run[] | undefined;
+  const mode = rule('api_batch_stages', { all_playwright: runs.every(run => run.engine === 'playwright'), has_staged: staged.length > 0 });
   return {
-    ...(runs.every(run => run.engine === 'playwright') && { engine: 'playwright' }),
-    ...(staged.length > 0 && { completeCount: staged.filter(c => scenarioState(c, history ??= state.store.list()).complete).length }),
+    ...((mode === 'playwright' || mode === 'both') && { engine: 'playwright' }),
+    ...((mode === 'staged' || mode === 'both') && { completeCount: staged.filter(c => scenarioState(c, history ??= state.store.list()).complete).length }),
   };
 }
 function status(state: State, batchId: string, offset: number) {
@@ -132,8 +135,14 @@ function status(state: State, batchId: string, offset: number) {
 
 export function automationResponse(state: State, url: URL): Response.HttpServerResponse {
   const batchId = url.searchParams.get('batchId');
-  if (batchId === null) return Response.jsonUnsafe(catalog(state, url.searchParams.get('includeArchive') === '1'));
   const offset = Number(url.searchParams.get('offset') ?? '0');
-  if (!Number.isSafeInteger(offset) || offset < 0 || !/^[0-9a-f-]{36}$/.test(batchId)) return Response.empty({ status: 400 });
+  const action = rule('api_automation_request', {
+    is_stdio: true,
+    has_batch: batchId !== null,
+    valid_offset: Number.isSafeInteger(offset) && offset >= 0,
+    valid_batch_id: batchId !== null && /^[0-9a-f-]{36}$/.test(batchId),
+  });
+  if (action === 'catalog') return Response.jsonUnsafe(catalog(state, url.searchParams.get('includeArchive') === '1'));
+  if (action === 'bad_request' || batchId === null) return Response.empty({ status: 400 });
   return status(state, batchId, offset);
 }

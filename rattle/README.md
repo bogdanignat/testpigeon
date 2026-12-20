@@ -27,6 +27,40 @@ La instalări fără motor nativ, adaptorul portabil (prin [../src/streams.ts](.
 scanează în TypeScript folosind răspunsurile exportate din aceleași reguli.
 Verificări locale: `make compare` (după compilare), `pnpm check`, `make check-pr BASE=main`.
 
+## Deciziile API din src/api.rt
+
+Pe lângă cele 80 de reguli, [src/api.rt](src/api.rt) are 45 de funcții de decizie pentru consolă. Ele hotărăsc
+gărzile HTTP pentru Host și Origin, verificarea formularelor, redirecționarea după fiecare formular, linkurile și căile
+rapoartelor, intervalele de octeți ale filmelor, accesul public și gateway-ul LAN
+([../console/access.ts](../console/access.ts), [../console/lan.ts](../console/lan.ts)) și filtrele istoricului.
+În [../src/spec.ts](../src/spec.ts) fiecare are un nume `api_*` și o etichetă care începe cu `:`, de la `:A` la `:s`.
+Pe fir, un cadru arată ca `:A1010` urmat de newline: eticheta, apoi câte o cifră 0 sau 1 pentru fiecare fapt.
+Workerul le primește pe același canal ca regulile de bază. Un cadru `:` fără cifre, cu prea multe cifre, cu alt
+caracter decât 0 și 1 sau cu o etichetă necunoscută oprește workerul cu codul 2.
+
+## Export și comparare
+
+`make export` compilează workerul și rescrie [../src/portable.ts](../src/portable.ts) cu răspunsurile tuturor celor
+125 de funcții: 80 de reguli și 45 de decizii API. `make compare` verifică pe workerul reconstruit că toate cele 125 de
+tabele sunt identice cu `src/portable.ts`.
+
+[../test/api-decisions.test.ts](../test/api-decisions.test.ts) rulează în `pnpm test`. Pe Linux x86-64 compară Rattle cu
+TypeScript pe fiecare combinație de intrări a celor 45 de decizii și verifică respingerea cadrelor `:` greșite. Apoi
+pornește rutele consolei și ale rapoartelor pe porturi locale și le trimite cereri HTTP reale, la fel accesului și
+celor două gateway-uri, și verifică filtrele istoricului pe o bază SQLite în memorie.
+
+## Ce rămâne în TypeScript
+
+Rattle primește doar fapte booleene și întoarce o etichetă. Restul rămâne în TypeScript:
+
+- transportul HTTP și citirea antetelor (Host, Origin, Range, cookie, `x-midscene-client`);
+- randarea HTML și CSS;
+- citirile și scrierile SQLite;
+- sistemul de fișiere, criptografia și semnăturile HMAC ale linkurilor de raport;
+- Playwright și pornirea proceselor;
+- [../console/mcp-client.ts](../console/mcp-client.ts), care nu cere nicio decizie de la `src/backend.ts`. Adaptorul MCP
+  scrie doar JSON-RPC pe stdout, iar mesajul cu care pornește motorul ar strica fluxul.
+
 ## Ce verifici într-un PR
 
 Un PR de implementare lasă [regulile](rules/) și [testele de referință](tests/)
