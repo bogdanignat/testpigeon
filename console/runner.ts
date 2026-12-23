@@ -333,7 +333,7 @@ export async function execute(run: Run, dir: string, signal: AbortSignal): Promi
     const driver = rule('driver', { local_case: isLocalCase(run.casePath), local_target: run.target === LOCAL,
       replay: run.engine === 'playwright' });
     if (driver === 'local') {
-      return await executeLocalCase({ ...run, startedAt }, signal);
+      return await executeLocalCase({ ...run, startedAt }, dir, signal);
     }
     const playwright = driver === 'replay';
     const check = rule('check_result', { replay: playwright, staged: run.stage !== undefined });
